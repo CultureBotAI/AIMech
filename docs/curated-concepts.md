@@ -147,6 +147,11 @@ canonical append-only sidecar. `history_refs` may point to matching record
 sidecars, but do not fabricate sessions to fill a field. Batch write sessions
 may use an actual report target listing every written record.
 
+The `curation` block's `curator`, `model` and `agent_tool` describe the
+original curator. A later edit, by anyone, does not replace them: it sets
+`curation.updated_at` to its own write time and records its own actor in that
+edit's history sidecar.
+
 If AIO later accepts the concept, assess identity and the source migration before
 retiring the local representation. Preserve its stable-ID history and explicit
 mapping; do not delete or repurpose the identifier as an automatic import effect.
