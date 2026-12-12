@@ -99,6 +99,9 @@
       var branch = (branchSelect ? branchSelect.value : 'all');
       var selection = {};
       contentControls.forEach(function (control) {
+        control.querySelectorAll('option[data-bookmark]').forEach(function (option) {
+          if (!option.selected) option.remove();
+        });
         if (control.value) selection[control.dataset.contentFilter] = control.value;
       });
       var signed = Object.keys(selection).length > 0;
@@ -187,7 +190,9 @@
         if (control.selectedIndex < 0) {
           // A valid bookmark may name a zero-sized cohort in this branch or release.
           var label = contentStates ? contentStates[state] + ' (0)' : 'Requested content state';
-          control.add(new Option(label, state, false, true));
+          var option = new Option(label, state, false, true);
+          option.dataset.bookmark = '';
+          control.add(option);
         }
         if (control.value) control.closest('details').open = true;
       });

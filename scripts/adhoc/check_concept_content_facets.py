@@ -139,6 +139,25 @@ def check_bookmarked_tables(browser, url, expected):
             expect(page.locator('#emptyResults')).to_be_visible()
         page.locator('#resetFilters').click()
         expect(page.locator('#matchCount')).to_have_text(str(len(local)))
+        if not wanted and state in ('unassessed', 'inapplicable'):
+            expect(control.locator(f'option[value="{state}"]')).to_have_count(0)
+            page.goto(address)
+            control.select_option('present')
+            expect(control.locator(f'option[value="{state}"]')).to_have_count(0)
+        if route == 'browse.html':
+            page.goto(address)
+            page.evaluate("""() => {
+                const target = new URL(location.href);
+                target.searchParams.set('content-mappings', 'inapplicable');
+                history.pushState(null, '', target);
+                dispatchEvent(new PopStateEvent('popstate'));
+            }""")
+            expect(control).to_have_value('inapplicable')
+            expect(control.locator('option[value="unassessed"]')).to_have_count(0)
+            page.go_back()
+            expect(control).to_have_value('unassessed')
+            expect(control.locator('option[value="inapplicable"]')).to_have_count(0)
+            expect(control.locator('option[value="missing"]')).to_have_count(1)
     page.close()
 
 
