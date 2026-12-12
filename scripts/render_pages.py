@@ -24,8 +24,12 @@ from typing import Any
 import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from aimech.claw_facets.facets import Facets, verify
+from aimech.content_facets import PROFILE, record_vector
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES_DIR = REPO_ROOT / "src" / "aimech" / "templates"
+FACET_ASSETS = REPO_ROOT / "src" / "aimech" / "claw_facets"
 AIO_DIR = REPO_ROOT / "data" / "aio"
 CURATED_DIR = REPO_ROOT / "data" / "curated"
 PAGES_DIR = REPO_ROOT / "pages"
@@ -153,6 +157,8 @@ def render(out_dir: Path) -> None:
         lstrip_blocks=True,
     )
     env.filters["curie_url"] = curie_url
+    facets = Facets(PROFILE)
+    env.globals.update(facets=facets, content_profile=PROFILE)
 
     aio_raw, curated_raw = load_all_records()
 
@@ -364,6 +370,8 @@ def render(out_dir: Path) -> None:
 
     # Combined records for catalogue and browsing
     all_records = sorted(curated_items + aio_items, key=lambda x: x["name"].lower())
+    for record in all_records:
+        record["content_vector"] = record_vector(record)
 
     # Grouping
     by_kind = defaultdict(list)
@@ -585,6 +593,8 @@ def render(out_dir: Path) -> None:
     shutil.copy(TEMPLATES_DIR / "style.css", out_dir / "style.css")
     shutil.copy(TEMPLATES_DIR / "theme-toggle.js", out_dir / "theme-toggle.js")
     shutil.copy(TEMPLATES_DIR / "record-browser.js", out_dir / "record-browser.js")
+    for asset in ("record-facets.css", "record-facets.js"):
+        shutil.copyfile(FACET_ASSETS / asset, out_dir / asset)
 
     # Render index.html
     index_html = env.get_template("index.html").render(
@@ -743,6 +753,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Render to a temp dir and diff against --out.",
     )
     args = parser.parse_args(argv)
+    # Check the pinned browser before the normal build replaces the published tree.
+    verify(FACET_ASSETS)
 
     if args.check:
         with tempfile.TemporaryDirectory() as tmp:

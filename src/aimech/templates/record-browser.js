@@ -15,9 +15,14 @@
 
     if (!table) return;
 
+    var content = MechContentFacets.create(JSON.parse(document.getElementById('contentProfile').textContent));
+    var contentControls = Array.from(document.querySelectorAll('[data-content-filter]'));
+    var emptyResults = document.getElementById('emptyResults');
+
     var tbody = table.querySelector('tbody');
     var rows = Array.from(tbody.querySelectorAll('tr'));
     var totalRows = rows.length;
+    var lastSort;
 
     function sortRows(mode) {
       if (!tbody) return;
@@ -61,8 +66,16 @@
       var origin = (originSelect ? originSelect.value : 'all');
       var kind = (kindSelect ? kindSelect.value : 'all');
       var branch = (branchSelect ? branchSelect.value : 'all');
+      var selection = {};
+      contentControls.forEach(function (control) {
+        if (control.value) selection[control.dataset.contentFilter] = control.value;
+      });
+      var matchesContent = content.matching(selection);
 
-      sortRows(sortMode);
+      if (sortMode !== lastSort) {
+        sortRows(sortMode);
+        lastSort = sortMode;
+      }
 
       var visibleCount = 0;
 
@@ -84,7 +97,7 @@
           });
         }
 
-        if (matchOrigin && matchKind && matchBranch && matchQuery) {
+        if (matchOrigin && matchKind && matchBranch && matchQuery && matchesContent(row.dataset.contentVector)) {
           row.style.display = '';
           visibleCount++;
         } else {
@@ -94,26 +107,44 @@
 
       if (countEl) countEl.textContent = visibleCount;
       if (totalEl) totalEl.textContent = totalRows;
+      emptyResults.hidden = visibleCount !== 0;
 
       // Update URL search parameters without reloading
-      var params = new URLSearchParams();
+      var url = new URL(window.location.href);
+      var params = url.searchParams;
+      ['q', 'sort', 'origin', 'kind', 'branch'].forEach(function (key) { params.delete(key); });
+      contentControls.forEach(function (control) {
+        var key = 'content-' + control.dataset.contentFilter;
+        if (control.value) params.set(key, control.value);
+        else params.delete(key);
+      });
       if (query) params.set('q', query);
       if (sortMode && sortMode !== 'name-asc') params.set('sort', sortMode);
       if (origin !== 'all') params.set('origin', origin);
       if (kind !== 'all') params.set('kind', kind);
       if (branch !== 'all') params.set('branch', branch);
 
-      var newUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '');
-      window.history.replaceState({}, '', newUrl);
+      window.history.replaceState(window.history.state, '', url);
     }
 
     // Populate from URL params on initial load
-    var urlParams = new URLSearchParams(window.location.search);
-    if (urlParams.has('q') && searchInput) searchInput.value = urlParams.get('q');
-    if (urlParams.has('sort') && sortSelect) sortSelect.value = urlParams.get('sort');
-    if (urlParams.has('origin') && originSelect) originSelect.value = urlParams.get('origin');
-    if (urlParams.has('kind') && kindSelect) kindSelect.value = urlParams.get('kind');
-    if (urlParams.has('branch') && branchSelect) branchSelect.value = urlParams.get('branch');
+    function restore() {
+      var urlParams = new URLSearchParams(window.location.search);
+      if (searchInput) searchInput.value = urlParams.get('q') || '';
+      [[sortSelect, 'sort'], [originSelect, 'origin'], [kindSelect, 'kind'],
+        [branchSelect, 'branch']].forEach(function (pair) {
+        var control = pair[0];
+        if (!control) return;
+        control.value = urlParams.get(pair[1]) || control.options[0].value;
+        if (control.selectedIndex < 0) control.selectedIndex = 0;
+      });
+      contentControls.forEach(function (control) {
+        control.value = urlParams.get('content-' + control.dataset.contentFilter) || '';
+        if (control.selectedIndex < 0) control.selectedIndex = 0;
+        if (control.value) control.closest('details').open = true;
+      });
+      applyFilters();
+    }
 
     // Event listeners
     if (searchInput) searchInput.addEventListener('input', applyFilters);
@@ -121,6 +152,7 @@
     if (originSelect) originSelect.addEventListener('change', applyFilters);
     if (kindSelect) kindSelect.addEventListener('change', applyFilters);
     if (branchSelect) branchSelect.addEventListener('change', applyFilters);
+    contentControls.forEach(function (control) { control.addEventListener('change', applyFilters); });
 
     if (resetBtn) {
       resetBtn.addEventListener('click', function () {
@@ -129,11 +161,13 @@
         if (originSelect) originSelect.value = 'all';
         if (kindSelect) kindSelect.value = 'all';
         if (branchSelect) branchSelect.value = 'all';
+        contentControls.forEach(function (control) { control.value = ''; });
         applyFilters();
       });
     }
 
-    applyFilters();
+    window.addEventListener('popstate', restore);
+    restore();
   }
 
   if (document.readyState === 'loading') {
