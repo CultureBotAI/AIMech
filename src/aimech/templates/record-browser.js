@@ -15,15 +15,45 @@
 
     if (!table) return;
 
-    var content = MechContentFacets.create(JSON.parse(document.getElementById('contentProfile').textContent));
     var contentControls = Array.from(document.querySelectorAll('[data-content-filter]'));
-    var contentStates = JSON.parse(document.querySelector('.content-filter-panel').dataset.stateLabels);
+    var contentStates = null;
+    var contentStatus = document.getElementById('contentUnavailable');
     var emptyResults = document.getElementById('emptyResults');
 
     var tbody = table.querySelector('tbody');
     var rows = Array.from(tbody.querySelectorAll('tr'));
     var totalRows = rows.length;
     var lastSort;
+    var content = readContent();
+    contentControls.forEach(function (control) { control.disabled = !content; });
+
+    function readContent() {
+      var panel = document.querySelector('.content-filter-panel');
+      if (!panel) return null;
+      try {
+        var labels = JSON.parse(panel.dataset.stateLabels);
+        if (!labels || typeof labels !== 'object' || Array.isArray(labels)) return null;
+        contentStates = labels;
+        var profile = JSON.parse(document.getElementById('contentProfile').textContent);
+        var reader = window.MechContentFacets.create(profile);
+        var validate = reader.matching(Object.fromEntries(contentControls.map(function (control) {
+          return [control.dataset.contentFilter, ''];
+        })));
+        var valid = true;
+        rows.forEach(function (row) {
+          try {
+            validate(row.dataset.contentVector);
+          } catch {
+            valid = false;
+            var strip = row.querySelector('.mech-content-strip');
+            if (strip) strip.replaceWith(document.createTextNode('Content assessment unavailable'));
+          }
+        });
+        return valid ? reader : null;
+      } catch {
+        return null;
+      }
+    }
 
     function sortRows(mode) {
       if (!tbody) return;
@@ -71,7 +101,9 @@
       contentControls.forEach(function (control) {
         if (control.value) selection[control.dataset.contentFilter] = control.value;
       });
-      var matchesContent = content.matching(selection);
+      var signed = Object.keys(selection).length > 0;
+      var unavailable = signed && !content;
+      var matchesContent = signed && content ? content.matching(selection) : null;
 
       if (sortMode !== lastSort) {
         sortRows(sortMode);
@@ -98,7 +130,8 @@
           });
         }
 
-        if (matchOrigin && matchKind && matchBranch && matchQuery && matchesContent(row.dataset.contentVector)) {
+        if (!unavailable && matchOrigin && matchKind && matchBranch && matchQuery &&
+            (!matchesContent || matchesContent(row.dataset.contentVector))) {
           row.style.display = '';
           visibleCount++;
         } else {
@@ -106,9 +139,18 @@
         }
       });
 
-      if (countEl) countEl.textContent = visibleCount;
+      if (countEl) {
+        countEl.textContent = visibleCount;
+        countEl.parentElement.hidden = unavailable;
+      }
       if (totalEl) totalEl.textContent = totalRows;
-      emptyResults.hidden = visibleCount !== 0;
+      if (emptyResults) emptyResults.hidden = unavailable || visibleCount !== 0;
+      if (contentStatus) {
+        contentStatus.hidden = Boolean(content);
+        if (!content) contentStatus.textContent = unavailable
+          ? 'Results for the selected content filters are unavailable. Clear the filters to browse all concepts.'
+          : 'Content filters are unavailable. You can still search and sort the concepts.';
+      }
 
       // Update URL search parameters without reloading
       var url = new URL(window.location.href);
@@ -141,10 +183,11 @@
       });
       contentControls.forEach(function (control) {
         var state = urlParams.get('content-' + control.dataset.contentFilter);
-        control.value = Object.hasOwn(contentStates, state) ? state : '';
+        control.value = state && (!contentStates || Object.hasOwn(contentStates, state)) ? state : '';
         if (control.selectedIndex < 0) {
           // A valid bookmark may name a zero-sized cohort in this branch or release.
-          control.add(new Option(contentStates[state] + ' (0)', state, false, true));
+          var label = contentStates ? contentStates[state] + ' (0)' : 'Requested content state';
+          control.add(new Option(label, state, false, true));
         }
         if (control.value) control.closest('details').open = true;
       });

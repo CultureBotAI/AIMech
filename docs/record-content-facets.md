@@ -2,6 +2,8 @@
 
 Open **Record content** in the main catalogue, a concept kind or an ontology branch. Each control filters the complete table on that page. The strip beneath a concept name shows the same features in the same order. Search, sorting and existing filters work with these selections. The URL retains the selection and the static strip is readable with JavaScript disabled.
 
+If the browser cannot read the content filters or assess every indexed row, it reports that the selected results are unavailable. Clear the selection to continue with the catalogue search and sorting.
+
 | Feature | Evidence on the detail page | Recorded | Not recorded | Not assessed | Inapplicable |
 |---|---|---:|---:|---:|---:|
 | Alternative names | Curated aliases or imported AIO synonyms | 1,466 | 466 | 0 | 0 |

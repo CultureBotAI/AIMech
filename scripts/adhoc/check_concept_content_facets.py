@@ -5,6 +5,7 @@ Outputs: source distributions and checked record counts. Use --counts-only to in
 """
 
 import argparse
+import re
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urljoin
@@ -141,6 +142,76 @@ def check_bookmarked_tables(browser, url, expected):
     page.close()
 
 
+def check_content_failures(browser, url):
+    from playwright.sync_api import expect
+
+    route_url = urljoin(url, 'branches/TrainingStrategy.html')
+    for fault in ('unavailable script', 'invalid profile', 'invalid vector', 'unassessed'):
+        page = browser.new_page()
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        if fault == 'unavailable script':
+            page.route('**/record-facets.js', lambda route: route.abort())
+        else:
+            def change_html(route):
+                response = route.fetch()
+                html = response.text()
+                if fault == 'invalid profile':
+                    pattern = r'(<script id="contentProfile"[^>]*>).*?(</script>)'
+                    html, changes = re.subn(pattern, r'\1{"version":99}\2', html, count=1, flags=re.S)
+                else:
+                    def change_vector(match):
+                        old = match.group(1)
+                        vector = '?' + old[1:] if fault == 'unassessed' else 'invalid'
+                        return 'data-content-vector="' + vector + '"'
+                    html, changes = re.subn(r'data-content-vector="([+?/-]+)"', change_vector, html, count=1)
+                assert changes == 1
+                route.fulfill(response=response, body=html)
+            page.route('**/branches/TrainingStrategy.html*', change_html)
+
+        address = route_url + '?context=pilot&content-aliases=unassessed'
+        page.goto(address)
+        aliases = page.locator('[data-content-filter="aliases"]')
+        rows = page.locator('#conceptTable tbody tr')
+        visible = page.locator('#conceptTable tbody tr:visible')
+        expect(aliases).to_have_value('unassessed')
+        expect(page).to_have_url(address)
+        if fault == 'unassessed':
+            expect(aliases).to_be_enabled()
+            expect(page.locator('#matchCount')).to_have_text('1')
+            expect(visible).to_have_count(1)
+        else:
+            expect(aliases).to_be_disabled()
+            expect(visible).to_have_count(0)
+            expect(page.locator('#contentUnavailable')).to_contain_text('selected content filters are unavailable')
+            expect(page.locator('#matchCount')).to_be_hidden()
+            expect(page.locator('#emptyResults')).to_be_hidden()
+        page.locator('#resetFilters').click()
+        expect(page).to_have_url(route_url + '?context=pilot')
+        expect(visible).to_have_count(rows.count())
+        page.locator('#sortSelect').select_option('name-desc')
+        assert visible.evaluate_all(
+            'rows => rows.every((row, i) => !i || rows[i - 1].dataset.name.localeCompare(row.dataset.name) >= 0)'
+        )
+        sample = rows.filter(has_text='Content assessment unavailable') if fault == 'invalid vector' else rows.first
+        record_id = sample.locator('code').text_content()
+        page.locator('#searchInput').fill(record_id)
+        expected_matches = rows.evaluate_all(
+            """(items, id) => items.filter(row => row.dataset.search.toLowerCase().includes(id.toLowerCase()))
+               .map(row => row.querySelector('code').textContent)""", record_id
+        )
+        expect(visible.locator('code')).to_have_text(expected_matches)
+        expect(sample.locator('td:first-child a')).to_be_visible()
+        if fault == 'invalid vector':
+            expect(sample).to_contain_text('Content assessment unavailable')
+        page.locator('#searchInput').fill('no-such-concept-for-this-fixture')
+        expect(visible).to_have_count(0)
+        expect(page.locator('#emptyResults')).to_be_visible()
+        assert not errors, errors
+        page.close()
+    print('Blocked script, invalid profile, damaged vector and explicit unassessed bookmarks verified.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('url', nargs='?')
@@ -164,6 +235,7 @@ def main():
         for width in (1280, 390):
             check_browser(browser, args.url, expected, width, args.screenshots)
         check_bookmarked_tables(browser, args.url, expected)
+        check_content_failures(browser, args.url)
         offline = browser.new_page(java_script_enabled=False)
         offline.goto(args.url)
         assert offline.locator('#conceptTable [role=img][aria-label]').count() == len(expected)
