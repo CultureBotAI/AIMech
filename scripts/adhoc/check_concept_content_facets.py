@@ -38,7 +38,7 @@ def source_rows():
     return rows
 
 
-def check_browser(browser, url, expected, width):
+def check_browser(browser, url, expected, width, screenshots):
     from playwright.sync_api import expect
 
     page = browser.new_page(viewport={"width": width, "height": 850})
@@ -48,7 +48,19 @@ def check_browser(browser, url, expected, width):
     table = page.locator('#conceptTable tbody tr')
     rendered = table.evaluate_all("""rows => Object.fromEntries(rows.map(r => {
       const strip = r.querySelector('[role=img][aria-label]');
-      if (!strip || !strip.getAttribute('aria-label')) throw new Error('Inaccessible strip');
+      const keys = ['aliases', 'sources', 'mappings', 'claims'];
+      const labels = ['Alternative names', 'Listed sources', 'AIO–curated mappings', 'Claims with cited evidence'];
+      const states = {present: ['+', '+', 'Recorded'], missing: ['-', '−', 'Not recorded'],
+        unassessed: ['?', '?', 'Not assessed'], inapplicable: ['/', '/', 'Inapplicable']};
+      const cells = [...strip.querySelectorAll('[data-feature]')];
+      const descriptions = cells.map((c,i) => {
+        const [code, mark, label] = states[c.dataset.state];
+        if (c.dataset.feature !== keys[i] || code !== r.dataset.contentVector[i] || !c.textContent.startsWith(mark))
+          throw new Error('Cell differs from its indexed state');
+        return labels[i] + ': ' + label;
+      });
+      if (cells.length !== keys.length || strip.getAttribute('aria-label') !== descriptions.join('. '))
+        throw new Error('Incomplete strip description');
       return [r.querySelector('code').textContent.trim(), r.dataset.contentVector];
     }))""")
     assert rendered == expected
@@ -88,6 +100,9 @@ def check_browser(browser, url, expected, width):
     page.locator('#resetFilters').click()
     verify({})
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    if screenshots:
+        table.first.evaluate("row => row.scrollIntoView({block:'center'})")
+        page.screenshot(path=screenshots / f'aimech-facets-{width}.png')
     for state in ('+', '-'):
         choose(0, state)
         link = visible.first.locator('a').first
@@ -101,10 +116,36 @@ def check_browser(browser, url, expected, width):
     print(f'{width}px: signed combinations, every source cohort, details, bookmarks, sort and keyboard verified')
 
 
+def check_bookmarked_tables(browser, url, expected):
+    from playwright.sync_api import expect
+
+    page = browser.new_page()
+    for route, feature, index, state in (
+        ('browse.html', 'mappings', 2, 'unassessed'),
+        ('kinds/algorithm.html', 'claims', 3, 'inapplicable'),
+        ('branches/Layer.html', 'aliases', 0, 'missing'),
+    ):
+        address = urljoin(url, route) + '?content-' + feature + '=' + state
+        page.goto(address)
+        control = page.locator(f'[data-content-filter="{feature}"]')
+        expect(control).to_have_value(state)
+        expect(page).to_have_url(address)
+        local = page.locator('#conceptTable tbody tr code').all_text_contents()
+        wanted = sorted(i for i in local if STATES[expected[i][index]] == state)
+        expect(page.locator('#matchCount')).to_have_text(str(len(wanted)))
+        assert sorted(page.locator('#conceptTable tbody tr:visible code').all_text_contents()) == wanted
+        if not wanted:
+            expect(page.locator('#emptyResults')).to_be_visible()
+        page.locator('#resetFilters').click()
+        expect(page.locator('#matchCount')).to_have_text(str(len(local)))
+    page.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('url', nargs='?')
     parser.add_argument('--counts-only', action='store_true')
+    parser.add_argument('--screenshots', type=Path)
     args = parser.parse_args()
     expected = source_rows()
     for i, key in enumerate(KEYS):
@@ -118,8 +159,11 @@ def main():
 
     with sync_playwright() as runner:
         browser = runner.chromium.launch(channel='chrome')
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
         for width in (1280, 390):
-            check_browser(browser, args.url, expected, width)
+            check_browser(browser, args.url, expected, width, args.screenshots)
+        check_bookmarked_tables(browser, args.url, expected)
         offline = browser.new_page(java_script_enabled=False)
         offline.goto(args.url)
         assert offline.locator('#conceptTable [role=img][aria-label]').count() == len(expected)

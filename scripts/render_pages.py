@@ -24,7 +24,7 @@ from typing import Any
 import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from aimech.claw_facets.facets import Facets, verify
+from aimech.claw_facets.facets import STATES, Facets, verify
 from aimech.content_facets import PROFILE, record_vector
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -158,7 +158,8 @@ def render(out_dir: Path) -> None:
     )
     env.filters["curie_url"] = curie_url
     facets = Facets(PROFILE)
-    env.globals.update(facets=facets, content_profile=PROFILE)
+    env.globals.update(facets=facets, content_profile=PROFILE,
+                       content_state_labels={key: label for key, _, label in STATES.values()})
 
     aio_raw, curated_raw = load_all_records()
 

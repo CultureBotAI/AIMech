@@ -17,6 +17,7 @@
 
     var content = MechContentFacets.create(JSON.parse(document.getElementById('contentProfile').textContent));
     var contentControls = Array.from(document.querySelectorAll('[data-content-filter]'));
+    var contentStates = JSON.parse(document.querySelector('.content-filter-panel').dataset.stateLabels);
     var emptyResults = document.getElementById('emptyResults');
 
     var tbody = table.querySelector('tbody');
@@ -139,8 +140,12 @@
         if (control.selectedIndex < 0) control.selectedIndex = 0;
       });
       contentControls.forEach(function (control) {
-        control.value = urlParams.get('content-' + control.dataset.contentFilter) || '';
-        if (control.selectedIndex < 0) control.selectedIndex = 0;
+        var state = urlParams.get('content-' + control.dataset.contentFilter);
+        control.value = Object.hasOwn(contentStates, state) ? state : '';
+        if (control.selectedIndex < 0) {
+          // A valid bookmark may name a zero-sized cohort in this branch or release.
+          control.add(new Option(contentStates[state] + ' (0)', state, false, true));
+        }
         if (control.value) control.closest('details').open = true;
       });
       applyFilters();
