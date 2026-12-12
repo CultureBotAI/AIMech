@@ -5,9 +5,11 @@ Outputs: source distributions and checked record counts. Use --counts-only to in
 """
 
 import argparse
+import json
 import re
 from collections import Counter
 from pathlib import Path
+from runpy import run_path
 from urllib.parse import urljoin
 
 import yaml
@@ -165,48 +167,85 @@ def check_content_failures(browser, url):
     from playwright.sync_api import expect
 
     route_url = urljoin(url, 'branches/TrainingStrategy.html')
-    for fault in ('unavailable script', 'invalid profile', 'invalid vector', 'unassessed'):
+    profile_tag = r'(<script id="contentProfile"[^>]*>)(.*?)(</script>)'
+    for fault in (
+        'unavailable script', 'invalid profile', 'invalid vector', 'unassessed',
+        'missing panel', 'missing aliases', 'stale labels', 'unknown bookmark', 'unknown without script',
+    ):
         page = browser.new_page()
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
-        if fault == 'unavailable script':
+        if fault in ('unavailable script', 'unknown without script'):
             page.route('**/record-facets.js', lambda route: route.abort())
-        else:
+        elif fault != 'unknown bookmark':
             def change_html(route):
                 response = route.fetch()
                 html = response.text()
                 if fault == 'invalid profile':
-                    pattern = r'(<script id="contentProfile"[^>]*>).*?(</script>)'
-                    html, changes = re.subn(pattern, r'\1{"version":99}\2', html, count=1, flags=re.S)
+                    html, changes = re.subn(profile_tag, r'\1{"version":99}\3', html, count=1, flags=re.S)
+                elif fault == 'missing panel':
+                    html, changes = re.subn(r'<details class="content-filter-panel".*?</details>', '',
+                                            html, count=1, flags=re.S)
+                elif fault == 'missing aliases':
+                    html, changes = re.subn(r'<label><span>Alternative names</span><select [^>]*>.*?</select></label>',
+                                            '', html, count=1, flags=re.S)
+                elif fault == 'stale labels':
+                    html, changes = re.subn(r'<details class="content-filter-panel"[^>]*>',
+                                            """<details class="content-filter-panel" data-state-labels='{"future":null}'>""",
+                                            html, count=1)
                 else:
-                    def change_vector(match):
-                        old = match.group(1)
-                        vector = '?' + old[1:] if fault == 'unassessed' else 'invalid'
-                        return 'data-content-vector="' + vector + '"'
-                    html, changes = re.subn(r'data-content-vector="([+?/-]+)"', change_vector, html, count=1)
+                    pattern = r'data-content-vector="([+?/-]+)"'
+                    old = re.search(pattern, html).group(1)
+                    vector = '?' + old[1:] if fault == 'unassessed' else 'invalid'
+                    html, changes = re.subn(pattern, f'data-content-vector="{vector}"', html, count=1)
+                    if fault == 'unassessed':
+                        profile = json.loads(re.search(profile_tag, html, re.S).group(2))
+                        renderer = run_path(str(ROOT / 'src/aimech/claw_facets/facets.py'))['Facets'](profile)
+                        assert renderer.strip(old) in html
+                        html = html.replace(renderer.strip(old), renderer.strip(vector), 1)
                 assert changes == 1
                 route.fulfill(response=response, body=html)
             page.route('**/branches/TrainingStrategy.html*', change_html)
 
-        address = route_url + '?context=pilot&content-aliases=unassessed'
+        requested = 'future' if fault.startswith('unknown') else 'unassessed'
+        clean_url = route_url + '?context=pilot&content-layout=cards'
+        address = clean_url + '&content-aliases=' + requested
         page.goto(address)
         aliases = page.locator('[data-content-filter="aliases"]')
         rows = page.locator('#conceptTable tbody tr')
         visible = page.locator('#conceptTable tbody tr:visible')
-        expect(aliases).to_have_value('unassessed')
-        expect(page).to_have_url(address)
-        if fault == 'unassessed':
-            expect(aliases).to_be_enabled()
-            expect(page.locator('#matchCount')).to_have_text('1')
-            expect(visible).to_have_count(1)
+        missing_control = fault in ('missing panel', 'missing aliases')
+        if missing_control:
+            expect(aliases).to_have_count(0)
         else:
-            expect(aliases).to_be_disabled()
+            expect(aliases).to_have_value(requested)
+        expect(page).to_have_url(address)
+        if fault in ('unassessed', 'stale labels'):
+            size = int(fault == 'unassessed')
+            expect(aliases).to_be_enabled()
+            expect(aliases.locator('option:checked')).to_have_text(f'Not assessed ({size})')
+            expect(page.locator('#matchCount')).to_have_text(str(size))
+            expect(visible).to_have_count(size)
+            if size:
+                expect(visible.locator('[data-feature="aliases"]')).to_have_attribute('data-state', 'unassessed')
+        else:
+            if not missing_control:
+                if fault == 'unknown bookmark':
+                    expect(aliases).to_be_enabled()
+                else:
+                    expect(aliases).to_be_disabled()
+                expect(aliases.locator('option:checked')).to_contain_text('count unavailable')
             expect(visible).to_have_count(0)
+            expect(page.locator('#contentUnavailable')).to_be_visible()
             expect(page.locator('#contentUnavailable')).to_contain_text('selected content filters are unavailable')
             expect(page.locator('#matchCount')).to_be_hidden()
             expect(page.locator('#emptyResults')).to_be_hidden()
         page.locator('#resetFilters').click()
-        expect(page).to_have_url(route_url + '?context=pilot')
+        expect(page).to_have_url(clean_url)
+        if fault in ('unassessed', 'stale labels', 'unknown bookmark'):
+            expect(page.locator('#contentUnavailable')).to_be_hidden()
+        else:
+            expect(page.locator('#contentUnavailable')).to_be_visible()
         expect(visible).to_have_count(rows.count())
         page.locator('#sortSelect').select_option('name-desc')
         assert visible.evaluate_all(
@@ -228,7 +267,7 @@ def check_content_failures(browser, url):
         expect(page.locator('#emptyResults')).to_be_visible()
         assert not errors, errors
         page.close()
-    print('Blocked script, invalid profile, damaged vector and explicit unassessed bookmarks verified.')
+    print('Verified nine cases covering missing components, control metadata, signed counts and native recovery.')
 
 
 def main():

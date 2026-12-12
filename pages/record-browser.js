@@ -15,8 +15,12 @@
 
     if (!table) return;
 
+    // Generate the native URL vocabulary from the same source as the optional controls.
+    var featureKeys = ["aliases", "sources", "mappings", "claims"];
+    var stateLabels = {"inapplicable": "Inapplicable", "missing": "Not recorded", "present": "Recorded", "unassessed": "Not assessed"};
+    var selectedContent = new Map();
     var contentControls = Array.from(document.querySelectorAll('[data-content-filter]'));
-    var contentStates = null;
+    var cohortCounts;
     var contentStatus = document.getElementById('contentUnavailable');
     var emptyResults = document.getElementById('emptyResults');
 
@@ -25,31 +29,38 @@
     var totalRows = rows.length;
     var lastSort;
     var content = readContent();
-    contentControls.forEach(function (control) { control.disabled = !content; });
+    contentControls.forEach(function (control) {
+      control.disabled = !content;
+      if (!content) Array.from(control.options).forEach(function (option) {
+        if (Object.hasOwn(stateLabels, option.value)) option.textContent = stateLabels[option.value];
+      });
+    });
 
     function readContent() {
       var panel = document.querySelector('.content-filter-panel');
-      if (!panel) return null;
+      if (!panel || contentControls.length !== featureKeys.length ||
+          !featureKeys.every(key => contentControls.some(control =>
+            panel.contains(control) && control.dataset.contentFilter === key))) return null;
       try {
-        var labels = JSON.parse(panel.dataset.stateLabels);
-        if (!labels || typeof labels !== 'object' || Array.isArray(labels)) return null;
-        contentStates = labels;
         var profile = JSON.parse(document.getElementById('contentProfile').textContent);
         var reader = window.MechContentFacets.create(profile);
-        var validate = reader.matching(Object.fromEntries(contentControls.map(function (control) {
-          return [control.dataset.contentFilter, ''];
-        })));
-        var valid = true;
-        rows.forEach(function (row) {
-          try {
-            validate(row.dataset.contentVector);
-          } catch {
-            valid = false;
-            var strip = row.querySelector('.mech-content-strip');
-            if (strip) strip.replaceWith(document.createTextNode('Content assessment unavailable'));
-          }
-        });
-        return valid ? reader : null;
+        if (profile.features.length !== featureKeys.length ||
+            !profile.features.every((feature, i) => feature.key === featureKeys[i])) return null;
+        try {
+          cohortCounts = reader.counts(rows.map(row => row.dataset.contentVector));
+        } catch {
+          var validate = reader.matching({});
+          rows.forEach(function (row) {
+            try {
+              validate(row.dataset.contentVector);
+            } catch {
+              var strip = row.querySelector('.mech-content-strip');
+              if (strip) strip.replaceWith(document.createTextNode('Content assessment unavailable'));
+            }
+          });
+          return null;
+        }
+        return reader;
       } catch {
         return null;
       }
@@ -97,16 +108,15 @@
       var origin = (originSelect ? originSelect.value : 'all');
       var kind = (kindSelect ? kindSelect.value : 'all');
       var branch = (branchSelect ? branchSelect.value : 'all');
-      var selection = {};
       contentControls.forEach(function (control) {
         control.querySelectorAll('option[data-bookmark]').forEach(function (option) {
           if (!option.selected) option.remove();
         });
-        if (control.value) selection[control.dataset.contentFilter] = control.value;
       });
-      var signed = Object.keys(selection).length > 0;
-      var unavailable = signed && !content;
-      var matchesContent = signed && content ? content.matching(selection) : null;
+      var signed = selectedContent.size > 0;
+      var unavailable = signed && (!content || Array.from(selectedContent.values()).some(
+        state => !Object.hasOwn(stateLabels, state)));
+      var matchesContent = signed && !unavailable ? content.matching(Object.fromEntries(selectedContent)) : null;
 
       if (sortMode !== lastSort) {
         sortRows(sortMode);
@@ -149,8 +159,8 @@
       if (totalEl) totalEl.textContent = totalRows;
       if (emptyResults) emptyResults.hidden = unavailable || visibleCount !== 0;
       if (contentStatus) {
-        contentStatus.hidden = Boolean(content);
-        if (!content) contentStatus.textContent = unavailable
+        contentStatus.hidden = Boolean(content) && !unavailable;
+        if (!contentStatus.hidden) contentStatus.textContent = unavailable
           ? 'Results for the selected content filters are unavailable. Clear the filters to browse all concepts.'
           : 'Content filters are unavailable. You can still search and sort the concepts.';
       }
@@ -159,10 +169,9 @@
       var url = new URL(window.location.href);
       var params = url.searchParams;
       ['q', 'sort', 'origin', 'kind', 'branch'].forEach(function (key) { params.delete(key); });
-      contentControls.forEach(function (control) {
-        var key = 'content-' + control.dataset.contentFilter;
-        if (control.value) params.set(key, control.value);
-        else params.delete(key);
+      featureKeys.forEach(function (key) {
+        if (selectedContent.has(key)) params.set('content-' + key, selectedContent.get(key));
+        else params.delete('content-' + key);
       });
       if (query) params.set('q', query);
       if (sortMode && sortMode !== 'name-asc') params.set('sort', sortMode);
@@ -184,17 +193,25 @@
         control.value = urlParams.get(pair[1]) || control.options[0].value;
         if (control.selectedIndex < 0) control.selectedIndex = 0;
       });
+      selectedContent.clear();
+      featureKeys.forEach(function (key) {
+        var state = urlParams.get('content-' + key);
+        if (state) selectedContent.set(key, state);
+      });
       contentControls.forEach(function (control) {
-        var state = urlParams.get('content-' + control.dataset.contentFilter);
-        control.value = state && (!contentStates || Object.hasOwn(contentStates, state)) ? state : '';
+        var key = control.dataset.contentFilter;
+        var state = selectedContent.get(key) || '';
+        control.value = state;
         if (control.selectedIndex < 0) {
-          // A valid bookmark may name a zero-sized cohort in this branch or release.
-          var label = contentStates ? contentStates[state] + ' (0)' : 'Requested content state';
+          var known = Object.hasOwn(stateLabels, state);
+          var label = known ? stateLabels[state] : 'Unsupported content state';
+          label += content && known ? ' (' + cohortCounts[key][state] + ')' : ' (count unavailable)';
           var option = new Option(label, state, false, true);
           option.dataset.bookmark = '';
           control.add(option);
         }
-        if (control.value) control.closest('details').open = true;
+        var details = control.closest('details');
+        if (control.value && details) details.open = true;
       });
       applyFilters();
     }
@@ -205,7 +222,14 @@
     if (originSelect) originSelect.addEventListener('change', applyFilters);
     if (kindSelect) kindSelect.addEventListener('change', applyFilters);
     if (branchSelect) branchSelect.addEventListener('change', applyFilters);
-    contentControls.forEach(function (control) { control.addEventListener('change', applyFilters); });
+    contentControls.forEach(function (control) {
+      control.addEventListener('change', function () {
+        var key = control.dataset.contentFilter;
+        if (control.value) selectedContent.set(key, control.value);
+        else selectedContent.delete(key);
+        applyFilters();
+      });
+    });
 
     if (resetBtn) {
       resetBtn.addEventListener('click', function () {
@@ -214,6 +238,7 @@
         if (originSelect) originSelect.value = 'all';
         if (kindSelect) kindSelect.value = 'all';
         if (branchSelect) branchSelect.value = 'all';
+        selectedContent.clear();
         contentControls.forEach(function (control) { control.value = ''; });
         applyFilters();
       });
