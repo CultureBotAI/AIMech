@@ -593,6 +593,7 @@ def render(out_dir: Path) -> None:
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
     shutil.copy(TEMPLATES_DIR / "style.css", out_dir / "style.css")
     shutil.copy(TEMPLATES_DIR / "theme-toggle.js", out_dir / "theme-toggle.js")
+    shutil.copytree(TEMPLATES_DIR / "mech_tree", out_dir / "mech-tree", dirs_exist_ok=True)
     (out_dir / "record-browser.js").write_text(
         env.get_template("record-browser.js").render() + "\n", encoding="utf-8"
     )

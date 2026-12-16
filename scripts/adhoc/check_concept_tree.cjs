@@ -9,11 +9,22 @@ async function verify(browser, base, width) {
   const requests = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("request", request => requests.push(new URL(request.url()).pathname));
+  page.on("response", response => {
+    if (response.status() >= 400) errors.push(response.status() + " " + response.url());
+  });
+  page.on("requestfailed", request => {
+    if (request.failure()?.errorText !== "net::ERR_ABORTED") errors.push(request.url());
+  });
   try {
-    const index = await (await page.request.get(new URL("index.json", base).href)).json();
+    const response = await page.request.get(new URL("index.json", base).href);
+    assert.ok(response.ok());
+    const index = await response.json();
     const family = index.find(row => row.id === "AIO:AbstractRNNCell");
     assert.ok(family.branches.includes("Layer"));
     await page.goto(new URL("index.html", base).href);
+    await page.getByRole("link", {name: "Explore the concept tree"}).click();
+    await page.locator(".mt-chart-link").first().waitFor();
+    await page.getByRole("link", {name: "Browse all concepts"}).click();
     await page.getByRole("link", {name: "Explore the concept tree"}).click();
     await page.locator(".mt-chart-link").first().waitFor();
     assert.ok(!requests.some(path => path.endsWith("concept-tree-edges.json")));
@@ -22,6 +33,19 @@ async function verify(browser, base, width) {
       const group = page.locator("summary").filter({hasText: label});
       assert.equal((await group.locator(".mt-count").textContent()).replaceAll(",", ""), String(count));
     }
+    const algorithms = index.filter(row => row.origin === "curated" && row.kind === "algorithm");
+    const branch = page.locator("details").filter({has: page.locator("summary", {hasText: "Curated concepts"})});
+    if (!await branch.evaluate(element => element.open)) await branch.locator("summary").click();
+    await branch.locator('.mt-category[href="#group=curated&category=algorithm"]').click();
+    await page.locator(".mt-record").first().waitFor();
+    assert.ok(algorithms.length > 50);
+    await page.getByRole("link", {name: "Next", exact: true}).click();
+    await page.getByText("Page 2 of ", {exact: false}).last().waitFor({state: "attached"});
+    const selection = page.locator(".mt-record").first();
+    const id = await selection.locator(".mt-id").textContent();
+    assert.ok(algorithms.some(row => row.id === id));
+    await selection.click();
+    await page.locator(".mt-primary-id").filter({hasText: id}).waitFor();
     const input = page.getByRole("textbox", {name: "Open a record by ID"});
     await input.fill(family.id);
     await input.press("Enter");
@@ -34,7 +58,7 @@ async function verify(browser, base, width) {
     await page.goBack();
     await page.locator(".mt-primary-id").filter({hasText: family.id}).waitFor();
     const full = page.getByRole("link", {name: "Open full record"});
-    await full.click();
+    await Promise.all([page.waitForURL(new URL(family.page, base).href), full.click()]);
     assert.equal(page.url(), new URL(family.page, base).href);
     await page.getByRole("heading", {name: family.name, exact: true}).waitFor();
     await page.goBack();
@@ -50,10 +74,32 @@ async function verify(browser, base, width) {
   }
 }
 
+async function verifyRecovery(browser, base) {
+  const page = await browser.newPage();
+  try {
+    // A failed initial load must recover on the original deep link.
+    await page.route("**/index.json", route => route.fulfill({status: 503, body: ""}), {times: 1});
+    await page.route("**/concept-tree-edges.json", route => route.fulfill({
+      json: {"AIO:AbstractRNNCell": [["subClassOf", "AIO:UnavailableInCurrentIndex"]]},
+    }));
+    await page.goto(new URL("concept-tree.html#record=AIO%3AAbstractRNNCell", base).href);
+    await page.getByRole("button", {name: "Retry"}).click();
+    await page.getByRole("link", {name: "Open full record"}).waitFor();
+    await page.getByRole("link", {name: "AIO:UnavailableInCurrentIndex"}).click();
+    await page.getByText("This identifier has no local record.").waitFor();
+    await page.goBack();
+    await page.locator(".mt-primary-id").filter({hasText: "AIO:AbstractRNNCell"}).waitFor();
+    console.log("Transient index failure, stale target and recovery passed.");
+  } finally { await page.close(); }
+}
+
 async function main() {
+  const base = new URL(process.argv[2]);
+  if (!base.pathname.endsWith("/")) base.pathname += "/";
   const browser = await chromium.launch({channel: "chrome"});
   try {
-    for (const width of [320, 1280]) await verify(browser, new URL(process.argv[2]), width);
+    for (const width of [320, 1280]) await verify(browser, base, width);
+    await verifyRecovery(browser, base);
   } finally {
     await browser.close();
   }
