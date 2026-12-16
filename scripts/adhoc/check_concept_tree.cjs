@@ -24,6 +24,7 @@ async function verify(browser, base, width) {
     await page.goto(new URL("index.html", base).href);
     await page.getByRole("link", {name: "Explore the concept tree"}).click();
     await page.locator(".mt-chart-link").first().waitFor();
+    await page.getByRole("link", {name: "Concept tree overview", exact: true}).focus();
     await page.getByRole("link", {name: "Browse all concepts"}).click();
     await page.getByRole("link", {name: "Explore the concept tree"}).click();
     await page.locator(".mt-chart-link").first().waitFor();
@@ -85,17 +86,25 @@ async function verifyRecovery(browser, base) {
     await page.goto(new URL("concept-tree.html#record=AIO%3AAbstractRNNCell", base).href);
     await page.getByRole("button", {name: "Retry"}).click();
     await page.getByRole("link", {name: "Open full record"}).waitFor();
-    await page.getByRole("link", {name: "AIO:UnavailableInCurrentIndex"}).click();
+    await page.locator(".mt-target").filter({hasText: "AIO:UnavailableInCurrentIndex"}).waitFor();
+    assert.equal(await page.getByRole("link", {name: "AIO:UnavailableInCurrentIndex"}).count(), 0);
+    const category = "concept-tree.html#group=curated&category=algorithm&page=2";
+    await page.goto(new URL(category + "&record=missing", base).href);
     await page.getByText("This identifier has no local record.").waitFor();
-    await page.goBack();
-    await page.locator(".mt-primary-id").filter({hasText: "AIO:AbstractRNNCell"}).waitFor();
+    await page.getByRole("link", {name: "Return to category"}).click();
+    await page.locator(".mt-record").first().waitFor();
+    assert.equal(page.url(), new URL(category, base).href);
     console.log("Transient index failure, stale target and recovery passed.");
   } finally { await page.close(); }
 }
 
 async function main() {
+  if (process.argv.length !== 3) throw new Error("Pass one Pages directory or tree page URL.");
   const base = new URL(process.argv[2]);
+  if (base.pathname.endsWith(".html")) base.pathname = new URL(".", base).pathname;
   if (!base.pathname.endsWith("/")) base.pathname += "/";
+  base.search = "";
+  base.hash = "";
   const browser = await chromium.launch({channel: "chrome"});
   try {
     for (const width of [320, 1280]) await verify(browser, base, width);
