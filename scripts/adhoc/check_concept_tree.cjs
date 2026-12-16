@@ -31,6 +31,8 @@ async function verify(browser, base, width, checkLocalFiles) {
     await page.getByRole("link", {name: "Explore the concept tree"}).click();
     await page.locator(".mt-chart-link").first().waitFor();
     await page.getByRole("link", {name: "Concept tree overview", exact: true}).focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("heading", {name: "Largest categories"}).waitFor();
     await page.getByRole("link", {name: "Browse all concepts"}).click();
     await page.getByRole("link", {name: "Explore the concept tree"}).click();
     await page.locator(".mt-chart-link").first().waitFor();
@@ -54,6 +56,13 @@ async function verify(browser, base, width, checkLocalFiles) {
     await selection.click();
     await page.locator(".mt-primary-id").filter({hasText: id}).waitFor();
     const input = page.getByRole("textbox", {name: "Open a record by ID"});
+    await input.fill("AIMech:ZeroOneAdamLinearizedLocalStepCompressedAdam");
+    await input.press("Enter");
+    const mapping = page.locator(".mt-edge").filter({hasText: "related_match"});
+    await mapping.locator(".mt-target").filter({hasText: "AIO:ArtificialNeuralNetwork"}).waitFor();
+    assert.equal(await mapping.getByRole("link", {name: "Source", exact: true}).count(), 0);
+    await page.locator(".mt-back").click();
+    await page.locator(".mt-primary-id").filter({hasText: id}).waitFor();
     await input.fill(family.id);
     await input.press("Enter");
     await page.getByRole("heading", {name: family.name, exact: true}).waitFor();
@@ -91,7 +100,9 @@ async function verifyRecovery(browser, base, width) {
     await page.route("**/concept-tree-edges.json", route => route.fulfill({
       json: {"AIO:AbstractRNNCell": [["subClassOf", "AIO:UnavailableInCurrentIndex"]]},
     }));
+    await page.route("**/concept-tree-edges.json", route => route.fulfill({status: 503, body: ""}), {times: 1});
     await page.goto(new URL("concept-tree.html#record=AIO%3AAbstractRNNCell", base).href);
+    await page.getByRole("button", {name: "Retry"}).click();
     await page.getByRole("button", {name: "Retry"}).click();
     await page.getByRole("link", {name: "Open full record"}).waitFor();
     await page.locator(".mt-target").filter({hasText: "AIO:UnavailableInCurrentIndex"}).waitFor();
