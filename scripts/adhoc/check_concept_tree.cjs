@@ -1,9 +1,12 @@
 // AIMech concept-tree release check, 2026-12-15. Input: Pages directory URL.
 // Verifies public counts, a declared AIO parent, native links, history and keyboard navigation.
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const {parseArgs} = require("node:util");
 const { chromium } = require("playwright");
 
-async function verify(browser, base, width) {
+async function verify(browser, base, width, checkLocalFiles) {
   const page = await browser.newPage({viewport: {width, height: 850}});
   const errors = [];
   const requests = [];
@@ -19,6 +22,9 @@ async function verify(browser, base, width) {
     const response = await page.request.get(new URL("index.json", base).href);
     assert.ok(response.ok());
     const index = await response.json();
+    if (checkLocalFiles) {
+      for (const row of index) assert.ok(fs.statSync(path.join(__dirname, "../../pages", row.page)).isFile(), row.page);
+    }
     const family = index.find(row => row.id === "AIO:AbstractRNNCell");
     assert.ok(family.branches.includes("Layer"));
     await page.goto(new URL("index.html", base).href);
@@ -75,8 +81,10 @@ async function verify(browser, base, width) {
   }
 }
 
-async function verifyRecovery(browser, base) {
-  const page = await browser.newPage();
+async function verifyRecovery(browser, base, width) {
+  const page = await browser.newPage({viewport: {width, height: 850}});
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
   try {
     // A failed initial load must recover on the original deep link.
     await page.route("**/index.json", route => route.fulfill({status: 503, body: ""}), {times: 1});
@@ -89,26 +97,38 @@ async function verifyRecovery(browser, base) {
     await page.locator(".mt-target").filter({hasText: "AIO:UnavailableInCurrentIndex"}).waitFor();
     assert.equal(await page.getByRole("link", {name: "AIO:UnavailableInCurrentIndex"}).count(), 0);
     const category = "concept-tree.html#group=curated&category=algorithm&page=2";
-    await page.goto(new URL(category + "&record=missing", base).href);
+    await page.goto("about:blank");
+    const coldPage = await page.goto(new URL(category + "&record=missing", base).href);
+    assert.ok(coldPage?.ok(), "Expected a fresh tree document for the missing identifier.");
     await page.getByText("This identifier has no local record.").waitFor();
     await page.getByRole("link", {name: "Return to category"}).click();
     await page.locator(".mt-record").first().waitFor();
     assert.equal(page.url(), new URL(category, base).href);
-    console.log("Transient index failure, stale target and recovery passed.");
+    assert.deepEqual(errors, []);
+    console.log(width + "px: transient index failure, stale target and cold recovery passed.");
   } finally { await page.close(); }
 }
 
 async function main() {
-  if (process.argv.length !== 3) throw new Error("Pass one Pages directory or tree page URL.");
-  const base = new URL(process.argv[2]);
+  const {values, positionals} = parseArgs({
+    options: {"local-files": {type: "boolean"}}, allowPositionals: true,
+  });
+  if (positionals.length !== 1) throw new Error("Pass one Pages directory or tree page URL.");
+  const base = new URL(positionals[0]);
   if (base.pathname.endsWith(".html")) base.pathname = new URL(".", base).pathname;
   if (!base.pathname.endsWith("/")) base.pathname += "/";
   base.search = "";
   base.hash = "";
+  const checkLocalFiles = values["local-files"];
+  if (checkLocalFiles && !["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)) {
+    throw new Error("--local-files requires the URL of the local preview.");
+  }
   const browser = await chromium.launch({channel: "chrome"});
   try {
-    for (const width of [320, 1280]) await verify(browser, base, width);
-    await verifyRecovery(browser, base);
+    for (const width of [320, 1280]) {
+      await verify(browser, base, width, checkLocalFiles);
+      await verifyRecovery(browser, base, width);
+    }
   } finally {
     await browser.close();
   }
