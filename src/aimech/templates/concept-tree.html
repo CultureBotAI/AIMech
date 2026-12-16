@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Concept tree · AIMech{% endblock %}
+{% block browse_styles %}
+<!-- Shared viewer from CultureBotAI/ProteinTraitsMech at 837b033a5b4e941263944fc7a6e529e8969546ca.
+{% include "mech_tree/LICENSE-CODE" %}
+-->
+<style>{% include "mech_tree/mech-tree.css" %}</style>
+{% endblock %}
+{% block content %}
+<h1>Concept tree</h1>
+<p>Browse curated AI concepts by kind and imported AIO classes by ontology branch. A class can appear in several branches.</p>
+<p><a href="browse.html">Browse all concepts</a> · <a href="graph.html">Open the network graph</a></p>
+<div id="concept-tree"></div>
+<noscript><p>The interactive tree requires JavaScript. <a href="browse.html">Use the concept catalogue</a>.</p></noscript>
+<script>{% include "mech_tree/mech-tree.js" %}</script>
+<script>{% include "mech_tree/portable-adapter.js" %}</script>
+<script>
+(() => {
+  const labels = {curated: {{ kind_labels|tojson }}, aio: {{ branch_labels|tojson }}};
+  const groupLabels = {curated: "Curated concepts", aio: "AIO classes"};
+  let catalogue;
+  let edges;
+  async function readJSON(path) {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error("Could not read " + path);
+    return response.json();
+  }
+  async function groups() {
+    const rows = await readJSON("index.json");
+    catalogue = createPortableTree({title: "Concepts", records: rows.map(row => ({
+      id: row.id, label: row.name, group: row.origin, url: row.page,
+      categories: row.origin === "curated" ? [row.kind || "Unassigned kind"]
+        : row.branches.length ? row.branches : ["Unassigned branch"],
+    }))});
+    return catalogue.groups().map(group => ({
+      ...group, label: groupLabels[group.id],
+      children: group.children.map(category => ({
+        ...category, label: labels[group.id][category.id] || category.id,
+      })),
+    }));
+  }
+  async function record(id) {
+    const current = catalogue.record(id);
+    if (!current) return null;
+    edges ??= await readJSON("concept-tree-edges.json");
+    return {...current, relations: (edges[id] || []).map(([predicate, target]) => {
+      const destination = catalogue.record(target);
+      return {predicate, target, label: destination.label, url: destination.url};
+    })};
+  }
+  MechTree.mount(document.getElementById("concept-tree"), {
+    groups, groupsPartitionRecords: true, records: (...args) => catalogue.records(...args), record,
+    relationshipsNote: "The network graph lists no outgoing concept-to-concept links for this record.",
+  });
+})();
+</script>
+{% endblock %}

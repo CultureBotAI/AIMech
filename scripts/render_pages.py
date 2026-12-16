@@ -625,6 +625,21 @@ def render(out_dir: Path) -> None:
     )
     (out_dir / "browse.html").write_text(browse_html, encoding="utf-8")
 
+    tree_html = env.get_template("concept-tree.html").render(
+        root="", kind_labels=KIND_LABELS, branch_labels=BRANCH_LABELS,
+    )
+    (out_dir / "concept-tree.html").write_text(tree_html, encoding="utf-8")
+    # Publish the record-to-record edges of the network graph for on-demand detail.
+    tree_edges = defaultdict(list)
+    for edge in graph_edges:
+        if edge["type"] in {"mapping", "parent", "relationship"}:
+            source = graph_nodes[edge["source"]]["id"]
+            target = graph_nodes[edge["target"]]["id"]
+            tree_edges[source].append([edge["label"], target])
+    (out_dir / "concept-tree-edges.json").write_text(
+        json.dumps(tree_edges, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8",
+    )
+
     # Render 404.html
     page_404_html = env.get_template("404.html").render(root="")
     (out_dir / "404.html").write_text(page_404_html, encoding="utf-8")
