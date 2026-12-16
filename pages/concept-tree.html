@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concept tree · AIMech</title>
+<link rel="stylesheet" href="style.css">
+<!-- Shared viewer from CultureBotAI/ProteinTraitsMech at 9352c9602571c3e74a8eecfc0b5a45dbd8f11bc5. License: mech-tree/LICENSE-CODE -->
+<link rel="stylesheet" href="mech-tree/mech-tree.css">
+<script src="theme-toggle.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="index.html">
+    AIMech <span class="brand-tag">AI</span>
+  </a>
+  <nav>
+    <a href="index.html">Home</a>
+    <a href="browse.html">Browse</a>
+    <a href="map.html">Text map</a>
+    <a href="graph.html">Network graph</a>
+    <a href="browse.html?origin=curated">Curated</a>
+    <a href="browse.html?origin=aio">AIO Classes</a>
+    <a href="https://culturebotai.github.io/mechs/">All Mech projects</a>
+    <a href="https://github.com/CultureBotAI/AIMech" target="_blank" rel="noopener">GitHub</a>
+  </nav>
+</header>
+<main>
+<h1>Concept tree</h1>
+<p>Browse curated AI concepts by kind and imported AIO classes by ontology branch. A class can appear in several branches.</p>
+<p><a href="browse.html">Browse all concepts</a> · <a href="graph.html">Open the network graph</a></p>
+<div id="concept-tree"></div>
+<noscript><p>The interactive tree requires JavaScript. <a href="browse.html">Use the concept catalogue</a>.</p></noscript>
+<script src="mech-tree/mech-tree.js"></script>
+<script src="mech-tree/portable-adapter.js"></script>
+<script>
+(() => {
+  const labels = {curated: {"algorithm": "Algorithms", "architecture": "Architectures", "bias": "Biases", "computational_paradigm": "Computational Paradigms", "coordination_mechanism": "Coordination Mechanisms", "evaluation_criterion": "Evaluation Criteria", "evaluation_method": "Evaluation Methods", "layer": "Layers \u0026 Modules", "learning_paradigm": "Learning Paradigms", "mathematical_method": "Mathematical Methods", "model_family": "Model Families", "preprocessing_method": "Preprocessing Methods", "risk": "Risks", "task": "Tasks"}, aio: {"Bias": "Biases", "Layer": "Layers", "MachineLearningTask": "ML Tasks", "MathematicalFunction": "Mathematical Functions", "Model": "Models", "Network": "Networks", "Preprocessing": "Preprocessing", "TrainingStrategy": "Training Strategies"}};
+  const groupLabels = {curated: "Curated concepts", aio: "AIO classes"};
+  // Share in-flight loads. Failed requests can be retried by the viewer.
+  function onceLoaded(load) {
+    let pending;
+    return () => pending ??= load().catch(error => { pending = undefined; throw error; });
+  }
+  async function readJSON(path) {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error("Could not read " + path);
+    return response.json();
+  }
+  const loadEdges = onceLoaded(() => readJSON("concept-tree-edges.json"));
+  const loadCatalogue = onceLoaded(async () => {
+    const rows = await readJSON("index.json");
+    return createPortableTree({title: "Concepts", records: rows.map(row => ({
+      id: row.id, label: row.name, group: row.origin || "Unassigned origin", url: row.page,
+      categories: row.origin === "curated" ? [row.kind || "Unassigned kind"]
+        : row.branches?.length ? row.branches : ["Unassigned branch"],
+    }))});
+  });
+  async function groups() {
+    return (await loadCatalogue()).groups().map(group => ({
+      ...group, label: groupLabels[group.id] || group.id,
+      children: group.children.map(category => ({
+        ...category, label: labels[group.id]?.[category.id] || category.id,
+      })).sort((a, b) => a.label.localeCompare(b.label, "en")),
+    }));
+  }
+  async function record(id) {
+    const catalogue = await loadCatalogue();
+    const current = catalogue.record(id);
+    if (!current) return null;
+    const edges = await loadEdges();
+    return {...current, relations: (edges[id] || []).map(([predicate, target]) => {
+      const destination = catalogue.record(target);
+      return {predicate, target, targetLocal: Boolean(destination), label: destination?.label || target};
+    })};
+  }
+  MechTree.mount(document.getElementById("concept-tree"), {
+    title: "Concept tree overview",
+    groups, groupsPartitionRecords: true, records: async (...args) => (await loadCatalogue()).records(...args), record,
+    relationshipsNote: "The network graph lists no outgoing concept-to-concept links for this record.",
+  });
+})();
+</script>
+</main>
+<footer>
+  <p><strong>AIMech</strong> · Artificial Intelligence Ontology Grounding &amp; Curated Claim Evidence · data: <a href="index.json">index.json</a> · <a href="corpus_map.json">corpus_map.json</a> · <a href="https://github.com/CultureBotAI/AIMech/blob/main/src/aimech/schema/aimech.yaml" target="_blank" rel="noopener">LinkML schema</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> / <a href="https://github.com/CultureBotAI/AIMech/blob/main/LICENSE-DATA">BSD-3-Clause</a> · code: <a href="https://github.com/CultureBotAI/AIMech/blob/main/LICENSE">BSD-3-Clause</a> · generated by <code>scripts/render_pages.py</code> · snapshot 2026-12-01 (<code>29ad7be774a7</code>)</p>
+  <p class="fam">
+    <a href="https://culturebotai.github.io/CultureMech/">CultureMech</a> ·
+    <a href="https://culturebotai.github.io/MediaIngredientMech/">MediaIngredientMech</a> ·
+    <a href="https://culturebotai.github.io/CommunityMech/">CommunityMech</a> ·
+    <a href="https://culturebotai.github.io/TraitMech/">TraitMech</a> ·
+    <a href="https://culturebotai.github.io/proteintraitsmech/">ProteinTraitsMech</a> ·
+    <a href="https://culturebotai.github.io/AntibioticMech/">AntibioticMech</a> ·
+    <a href="https://culturebotai.github.io/CellStructureMech/">CellStructureMech</a> ·
+    <a href="https://culturebotai.github.io/NaturalProductMech/">NaturalProductMech</a> ·
+    <a href="https://culturebotai.github.io/DUFMech/">DUFMech</a> ·
+    <a href="https://culturebotai.github.io/PathwayMech/">PathwayMech</a> ·
+    <a href="https://culturebotai.github.io/TaxonMech/">TaxonMech</a> ·
+    <a href="https://culturebotai.github.io/HabitatMech/">HabitatMech</a> ·
+    <span class="self">AIMech</span> ·
+    <a href="https://culturebotai.github.io/CMMMech/">CMMMech</a>
+  </p>
+  <p class="fam">
+    <a href="https://github.com/berkeleybop/artificial-intelligence-ontology">berkeleybop/artificial-intelligence-ontology</a> ·
+    <a href="https://github.com/Knowledge-Graph-Hub/kg-microbe">kg-microbe</a> ·
+    <a href="https://culturebotai.github.io/mechs/">All Mech projects</a>
+  </p>
+</footer>
+</body>
+</html>

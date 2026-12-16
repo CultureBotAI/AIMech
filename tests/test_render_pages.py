@@ -15,6 +15,20 @@ AIO_DIR = REPO_ROOT / "data" / "aio"
 CURATED_DIR = REPO_ROOT / "data" / "curated"
 
 
+def test_concept_tree_relationships_match_the_catalogue():
+    rows = json.loads((PAGES_DIR / "index.json").read_text(encoding="utf-8"))
+    by_id = {row["id"]: row for row in rows}
+    assert len(by_id) == len(rows)
+    edges = json.loads((PAGES_DIR / "concept-tree-edges.json").read_text(encoding="utf-8"))
+    assert edges.keys() <= by_id.keys()
+    assert any(by_id[source]["origin"] == "curated" and links for source, links in edges.items())
+    tree = (PAGES_DIR / "concept-tree.html").read_text(encoding="utf-8")
+    for asset in ("mech-tree.css", "mech-tree.js", "portable-adapter.js"):
+        path = "mech-tree/" + asset
+        assert path in tree
+        assert (PAGES_DIR / path).stat().st_size > 0
+
+
 def test_render_pages_check_passes():
     result = subprocess.run(
         [sys.executable, "scripts/render_pages.py", "--check"],

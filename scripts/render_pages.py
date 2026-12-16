@@ -593,6 +593,7 @@ def render(out_dir: Path) -> None:
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
     shutil.copy(TEMPLATES_DIR / "style.css", out_dir / "style.css")
     shutil.copy(TEMPLATES_DIR / "theme-toggle.js", out_dir / "theme-toggle.js")
+    shutil.copytree(TEMPLATES_DIR / "mech_tree", out_dir / "mech-tree", dirs_exist_ok=True)
     (out_dir / "record-browser.js").write_text(
         env.get_template("record-browser.js").render() + "\n", encoding="utf-8"
     )
@@ -624,6 +625,21 @@ def render(out_dir: Path) -> None:
         branches_meta=branches_meta,
     )
     (out_dir / "browse.html").write_text(browse_html, encoding="utf-8")
+
+    tree_html = env.get_template("concept-tree.html").render(
+        root="", kind_labels=KIND_LABELS, branch_labels=BRANCH_LABELS,
+    )
+    (out_dir / "concept-tree.html").write_text(tree_html, encoding="utf-8")
+    # Publish the record-to-record edges of the network graph for on-demand detail.
+    tree_edges = defaultdict(list)
+    for edge in graph_edges:
+        if edge["type"] in {"mapping", "parent", "relationship"}:
+            source = graph_nodes[edge["source"]]["id"]
+            target = graph_nodes[edge["target"]]["id"]
+            tree_edges[source].append([edge["label"], target])
+    (out_dir / "concept-tree-edges.json").write_text(
+        json.dumps(tree_edges, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8",
+    )
 
     # Render 404.html
     page_404_html = env.get_template("404.html").render(root="")
