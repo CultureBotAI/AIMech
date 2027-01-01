@@ -100,6 +100,7 @@ def test_aio_concept_page_content():
     ts_html = (PAGES_DIR / "aio" / "TrainingStrategy.html").read_text(encoding="utf-8")
     assert "TrainingStrategy</h1>" in ts_html
     assert "AIO:TrainingStrategy" in ts_html
+    assert 'href="../map.html?id=AIO%3ATrainingStrategy"' in ts_html
     assert "https://w3id.org/aio/TrainingStrategy" in ts_html
     assert "Curated AIMech Concepts Grounded to this Class" in ts_html
     assert "AdaMax" in ts_html
@@ -260,7 +261,7 @@ def test_curated_map_links_use_snapshot_ids(tmp_path, monkeypatch):
     render_pages.render(site)
     assert (site / "corpus_map.json").read_bytes() == snapshot.read_bytes()
     outside = (site / "curated/Sparsegen.html").read_text(encoding="utf-8")
-    assert "map.html?q=" not in outside
+    assert "map.html?" not in outside
     assert "Absent from this map snapshot" in outside
     inside = (site / "curated/Adam.html").read_text(encoding="utf-8")
-    assert 'href="../map.html?q=AIMech%3AAdam"' in inside
+    assert 'href="../map.html?id=AIMech%3AAdam"' in inside

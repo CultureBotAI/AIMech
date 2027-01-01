@@ -6,6 +6,7 @@
 Install Playwright's Chromium or set CHROMIUM_EXECUTABLE to a local browser.
 """
 
+import json
 import os
 from pathlib import Path
 
@@ -19,8 +20,30 @@ def check_map(page):
     page.goto(url + "?q=absent-test-point-0000")
     status = page.locator("#map-count")
     assert "No matching points" in status.inner_text(), status.inner_text()
-    page.goto(url + "?q=AIMech%3AAdam")
+    # AIO:Layer is a record ID and aio:Layer is a class. Only a record link
+    # should narrow the search to one point.
+    data = json.loads((PAGES / "corpus_map.json").read_text(encoding="utf-8"))
+    matches = sum(
+        any("aio:layer" in field.lower() for field in (name, rid, data["classes"][group]))
+        for _, _, group, rid, name in data["points"]
+    )
+    assert matches > 1
+    page.goto(url + "?q=aio%3ALayer")
+    legacy = status.inner_text()
+    page.goto(url + "?id=AIO%3ALayer")
+    exact = status.inner_text()
+    search = page.locator("#map-search")
+    search.fill("aio:Layer")
+    inclusive = f"{matches} / {data['n']} matched"
+    results = (legacy, exact, status.inner_text())
+    assert results == (inclusive, f"1 / {data['n']} matched", inclusive), results
+    page.reload()
+    assert status.inner_text() == inclusive
+    page.goto(url + "?id=AIMech%3AAdam")
     assert status.inner_text().startswith("1 / "), status.inner_text()
+    search.press("Escape")
+    page.reload()
+    assert status.inner_text() == f"{data['n']} concepts shown"
 
 
 def check_phone_layout(page):

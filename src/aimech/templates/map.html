@@ -165,25 +165,28 @@
   function sx(x) { return (PAD + x * (W - 2 * PAD)) * k + tx; }
   function sy(y) { return (PAD + (1 - y) * (H - 2 * PAD)) * k + ty; }
 
-  let query = '';
+  // Only a record link selects an exact ID. Class names can also be record IDs.
+  const initParams = new URLSearchParams(window.location.search);
+  let exact = Boolean(initParams.get('id'));
+  search.value = initParams.get('id') || initParams.get('q') || '';
+  let query = exact ? search.value : search.value.trim().toLowerCase();
   let hover = -1;
 
   function syncUrl() {
     if (!window.history || !window.history.replaceState) return;
     const params = new URLSearchParams(window.location.search);
-    if (query) params.set('q', query);
-    else params.delete('q');
+    params.delete('id');
+    params.delete('q');
+    if (query) params.set(exact ? 'id' : 'q', query);
     if (originFilter !== 'all') params.set('origin', originFilter);
     else params.delete('origin');
     const qs = params.toString();
     window.history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : '') + window.location.hash);
   }
 
-  // A record link should select its own point, even when other IDs share its prefix.
-  const recordIds = new Set(Object.keys(D.hrefs).map(id => id.toLowerCase()));
   function match(p) {
     if (!query) return true;
-    if (recordIds.has(query)) return p[3].toLowerCase() === query;
+    if (exact) return p[3] === query;
     return p[4].toLowerCase().includes(query) ||
            p[3].toLowerCase().includes(query) ||
            D.classes[p[2]].toLowerCase().includes(query);
@@ -314,25 +317,20 @@
     draw();
   }, { passive: false });
 
-  search.addEventListener('input', () => {
+  function updateSearch() {
+    exact = false;
     query = search.value.trim().toLowerCase();
     syncUrl();
     draw();
-  });
+  }
+  search.addEventListener('input', updateSearch);
   search.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       search.value = '';
-      query = '';
-      syncUrl();
-      draw();
+      updateSearch();
     }
   });
 
-  const initParams = new URLSearchParams(window.location.search);
-  if (initParams.get('q')) {
-    search.value = initParams.get('q');
-    query = search.value.trim().toLowerCase();
-  }
   if (initParams.get('origin')) {
     const orig = initParams.get('origin');
     originBtns.forEach(btn => {
