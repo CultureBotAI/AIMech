@@ -46,7 +46,7 @@
     <div class="facet-group">
       <label class="facet-label" for="map-search">Search concepts</label>
       <input id="map-search" type="search" placeholder="Filter by name, ID, or class…" autocomplete="off">
-      <div class="map-search-status" id="map-count"></div>
+      <div class="map-search-status" id="map-count" role="status"></div>
     </div>
 
     <div class="facet-group">
@@ -202,8 +202,11 @@
     window.history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : '') + window.location.hash);
   }
 
+  // A record link should select its own point, even when other IDs share its prefix.
+  const recordIds = new Set(Object.keys(D.hrefs).map(id => id.toLowerCase()));
   function match(p) {
     if (!query) return true;
+    if (recordIds.has(query)) return p[3].toLowerCase() === query;
     return p[4].toLowerCase().includes(query) ||
            p[3].toLowerCase().includes(query) ||
            D.classes[p[2]].toLowerCase().includes(query);
@@ -216,6 +219,7 @@
 
     const r = Math.max(2.4, Math.min(6.0, 3.0 * Math.sqrt(k)));
     let shown = 0, hits = 0;
+    let hoverVisible = false;
 
     if (query) {
       ctx.globalAlpha = 0.12;
@@ -241,8 +245,13 @@
       ctx.fill();
       shown++;
       hits++;
+      if (i === hover) hoverVisible = true;
     }
 
+    if (hover >= 0 && !hoverVisible) {
+      hover = -1;
+      tip.hidden = true;
+    }
     if (hover >= 0) {
       const p = D.points[hover];
       ctx.globalAlpha = 1;
@@ -253,7 +262,9 @@
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
-    countEl.textContent = query ? `${hits} / ${shown} matched` : `${shown} concepts shown`;
+    countEl.textContent = hits === 0
+      ? 'No matching points in this map snapshot with the current filters.'
+      : query ? `${hits} / ${shown} matched` : `${shown} concepts shown`;
   }
 
   function pick(mx, my) {

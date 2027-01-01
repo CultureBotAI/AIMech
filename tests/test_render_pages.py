@@ -237,3 +237,30 @@ def test_detail_dates_are_local_to_each_record(tmp_path, monkeypatch):
     assert "record updated 2099-01-01" in changed
     for page in ("index.html", "browse.html", "map.html"):
         assert "snapshot 2099-01-01" in (after / page).read_text(encoding="utf-8")
+
+
+def test_curated_map_links_use_snapshot_ids(tmp_path, monkeypatch):
+    from scripts import render_pages
+
+    # Deliberately put the absent record's name on the other record's point.
+    records = [
+        (tmp_path / name, yaml.safe_load((CURATED_DIR / name).read_text(encoding="utf-8")))
+        for name in ("Adam.yaml", "Sparsegen.yaml")
+    ]
+    included, absent = (record for _, record in records)
+    snapshot = tmp_path / "data/embeddings/corpus_map.json"
+    snapshot.parent.mkdir(parents=True)
+    snapshot.write_text(json.dumps({
+        "model": "example", "n": 1, "classes": ["curated:algorithm"],
+        "points": [[0, 0, 0, included["id"], absent["name"]]],
+    }), encoding="utf-8")
+    monkeypatch.setattr(render_pages, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(render_pages, "load_all_records", lambda: ([], records))
+    site = tmp_path / "site"
+    render_pages.render(site)
+    assert (site / "corpus_map.json").read_bytes() == snapshot.read_bytes()
+    outside = (site / "curated/Sparsegen.html").read_text(encoding="utf-8")
+    assert "map.html?q=" not in outside
+    assert "Absent from this map snapshot" in outside
+    inside = (site / "curated/Adam.html").read_text(encoding="utf-8")
+    assert 'href="../map.html?q=AIMech%3AAdam"' in inside
