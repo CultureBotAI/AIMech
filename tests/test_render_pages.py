@@ -21,6 +21,8 @@ def test_concept_tree_relationships_match_the_catalogue():
     assert len(by_id) == len(rows)
     edges = json.loads((PAGES_DIR / "concept-tree-edges.json").read_text(encoding="utf-8"))
     assert edges.keys() <= by_id.keys()
+    targets = {target for links in edges.values() for _, target in links}
+    assert targets <= by_id.keys()
     assert any(by_id[source]["origin"] == "curated" and links for source, links in edges.items())
     tree = (PAGES_DIR / "concept-tree.html").read_text(encoding="utf-8")
     for asset in ("mech-tree.css", "mech-tree.js", "portable-adapter.js"):
