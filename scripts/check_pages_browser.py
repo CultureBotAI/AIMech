@@ -23,12 +23,26 @@ def check_map(page):
     assert status.inner_text().startswith("1 / "), status.inner_text()
 
 
+def check_phone_layout(page):
+    uri = "https://w3id.org/aio/TrainingStrategySubset"
+    page.goto((PAGES / "aio/TrainingStrategy.html").as_uri())
+    code = page.get_by_text(uri, exact=True)
+    widths = {}
+    for width in (320, 390):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert code.is_visible() and code.inner_text() == uri
+        assert code.evaluate("el => getComputedStyle(el).userSelect") != "none"
+        widths[width] = page.evaluate("document.documentElement.scrollWidth")
+    assert widths == {320: 320, 390: 390}, widths
+
+
 def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
         try:
             page = browser.new_page()
             check_map(page)
+            check_phone_layout(page)
         finally:
             browser.close()
 
