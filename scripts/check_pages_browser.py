@@ -58,6 +58,13 @@ def check_phone_layout(page):
         widths[width] = page.evaluate("document.documentElement.scrollWidth")
     assert widths == {320: 320, 390: 390}, widths
 
+    for path in ("index.html", "curated/DelayedRejectionAdaptiveMetropolis.html"):
+        page.goto((PAGES / path).as_uri())
+        for width in (320, 390):
+            page.set_viewport_size({"width": width, "height": 800})
+            actual = page.evaluate("document.documentElement.scrollWidth")
+            assert actual == width, (path, width, actual)
+
 
 def check_map_width(page):
     url = (PAGES / "map.html").as_uri() + "?id=AIMech%3ADelayedRejectionAdaptiveMetropolis"
