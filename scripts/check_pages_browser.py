@@ -59,6 +59,19 @@ def check_phone_layout(page):
     assert widths == {320: 320, 390: 390}, widths
 
 
+def check_map_width(page):
+    url = (PAGES / "map.html").as_uri() + "?id=AIMech%3ADelayedRejectionAdaptiveMetropolis"
+    for width in (320, 390):
+        page.set_viewport_size({"width": width, "height": 800})
+        page.goto(url)
+        assert page.locator("#map-count").inner_text().startswith("1 / ")
+        # A clipped canvas can leave the document width unchanged.
+        canvas, frame = page.locator("#corpus-map").evaluate(
+            "el => [el.clientWidth, el.parentElement.clientWidth]"
+        )
+        assert 0 < canvas == frame <= width, (width, canvas, frame)
+
+
 def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
@@ -66,6 +79,7 @@ def main():
             page = browser.new_page()
             check_map(page)
             check_phone_layout(page)
+            check_map_width(page)
         finally:
             browser.close()
 
