@@ -82,3 +82,27 @@ New AIMech code is BSD-3-Clause. AIO source data and derived concept records
 remain **CC-BY-4.0**, attributed to the AIO authors. See [LICENSE-DATA](LICENSE-DATA)
 and the unchanged upstream files under `sources/aio/`. Shared CLAW artifacts
 retain their own notices and are governed by the pinned upstream manifest.
+
+## Pages size limits
+
+The deployment workflow checks the staged directory before upload. It counts
+every file and its uncompressed bytes, including the root redirect, both
+`.nojekyll` files and all generated assets. Main at `313f6e06e87a` staged
+1,973 files and 61,851,667 bytes. The limits allow at least 25% growth,
+rounded up to 2,500 files and 80,000,000 bytes. That leaves 527 files and
+18,148,333 bytes above that baseline. Review site growth before raising either
+limit in `scripts/check_pages_budget.py`.
+
+To reproduce the deployment check locally from the repository root, run
+
+```bash
+(
+  set -eu
+  site=$(mktemp -d)
+  trap 'rm -r "$site"' EXIT
+  cp index.html "$site/"
+  cp -r pages "$site/"
+  touch "$site/.nojekyll"
+  python3 scripts/check_pages_budget.py "$site"
+)
+```

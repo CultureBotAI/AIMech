@@ -103,3 +103,33 @@ def test_seed_drift_fails_the_local_gate(monkeypatch):
 def test_missing_review_base_is_an_error_even_without_reports(tmp_path):
     reviews = load_script("record_review")
     assert reviews.main(["--repo-root", str(tmp_path), "check", "--base", ""]) == 1
+
+
+def test_pages_budget_runs_on_staged_artifact_before_upload():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/pages.yaml").read_text())
+    steps = workflow["jobs"]["deploy"]["steps"]
+    stage = next(i for i, step in enumerate(steps) if step["name"] == "Stage site")
+    upload = next(i for i, step in enumerate(steps)
+                  if step.get("uses", "").startswith("actions/upload-pages-artifact@"))
+    assert steps[upload]["with"]["path"] == "${{ runner.temp }}/site"
+    assert any(step.get("run") == 'python3 scripts/check_pages_budget.py "$RUNNER_TEMP/site"'
+               and "if" not in step and not step.get("continue-on-error")
+               for step in steps[stage + 1:upload])
+
+
+def test_pages_budget_counts_hidden_files_and_generated_assets(tmp_path):
+    budget = load_script("check_pages_budget")
+    (tmp_path / ".nojekyll").touch()
+    (tmp_path / "pages").mkdir()
+    (tmp_path / "pages/index.json").write_bytes(b"1234")
+    assert budget.measure(tmp_path, max_files=2, max_bytes=4) == (2, 4)
+    with pytest.raises(ValueError, match="bytes"):
+        budget.measure(tmp_path, max_files=2, max_bytes=3)
+    with pytest.raises(ValueError, match="files"):
+        budget.measure(tmp_path, max_files=1, max_bytes=4)
+
+
+def test_pages_budget_rejects_unmeasured_link_targets(tmp_path):
+    (tmp_path / "linked").symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError, match="linked"):
+        load_script("check_pages_budget").measure(tmp_path)
