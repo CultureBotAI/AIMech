@@ -205,3 +205,33 @@ def test_embedding_map_and_unified_layout():
     assert 'class="page-search"' in adam_html
     assert 'action="../browse.html"' in adam_html
 
+
+
+def test_detail_dates_are_local_to_each_record(tmp_path, monkeypatch):
+    from scripts import render_pages
+
+    def read(path):
+        return path, yaml.safe_load(path.read_text(encoding="utf-8"))
+
+    aio = read(AIO_DIR / "TrainingStrategy.yaml")
+    first = read(CURATED_DIR / "Adam.yaml")
+    second = read(CURATED_DIR / "Sparsegen.yaml")
+    monkeypatch.setattr(render_pages, "load_all_records", lambda: ([aio], [first, second]))
+    before, after = tmp_path / "before", tmp_path / "after"
+    render_pages.render(before)
+    second[1]["curation"]["updated_at"] = "2099-01-01T00:00:00Z"
+    render_pages.render(after)
+
+    for page, stamp in [
+        ("curated/Adam.html", "record updated " + first[1]["curation"]["updated_at"][:10]),
+        ("aio/TrainingStrategy.html", "record imported " + aio[1]["provenance"]["imported_at"][:10]),
+    ]:
+        assert (before / page).read_bytes() == (after / page).read_bytes()
+        footer = (after / page).read_text(encoding="utf-8").split("<footer>")[1]
+        assert stamp in footer
+        assert "snapshot " not in footer
+
+    changed = (after / "curated/Sparsegen.html").read_text(encoding="utf-8")
+    assert "record updated 2099-01-01" in changed
+    for page in ("index.html", "browse.html", "map.html"):
+        assert "snapshot 2099-01-01" in (after / page).read_text(encoding="utf-8")

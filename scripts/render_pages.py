@@ -694,6 +694,7 @@ def render(out_dir: Path) -> None:
         c_html = env.get_template("curated_concept.html").render(
             root="../",
             c=c,
+            record_stamp=f"record updated {c['curation']['updated_at'][:10]}",
             kind_label=c["kind_label"],
             source_path=c["source_path"],
         )
@@ -704,6 +705,7 @@ def render(out_dir: Path) -> None:
         a_html = env.get_template("aio_concept.html").render(
             root="../",
             c=a,
+            record_stamp=f"record imported {a['provenance']['imported_at'][:10]}",
             source_path=a["source_path"],
         )
         (out_dir / "aio" / f"{a['slug']}.html").write_text(a_html, encoding="utf-8")
