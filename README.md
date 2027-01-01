@@ -85,9 +85,12 @@ retain their own notices and are governed by the pinned upstream manifest.
 
 ## Pages size limits
 
-The deployment workflow checks the staged directory before upload. It counts
-every file and its uncompressed bytes, including the root redirect, both
-`.nojekyll` files and all generated assets. Main at `313f6e06e87a` staged
+The deployment workflow checks the staged directory before upload. Like the
+upload action, it skips `.git` and `.github` at any depth and counts each
+published file name and its uncompressed bytes, including the root redirect,
+both `.nojekyll` files and generated assets. It follows links within the site
+and rejects broken links, loops and links that leave the site.
+Main at `313f6e06e87a` staged
 1,973 files and 61,851,667 bytes. The limits allow at least 25% growth,
 rounded up to 2,500 files and 80,000,000 bytes. That leaves 527 files and
 18,148,333 bytes above that baseline. Review site growth before raising either
