@@ -21,6 +21,8 @@ def test_concept_tree_relationships_match_the_catalogue():
     assert len(by_id) == len(rows)
     edges = json.loads((PAGES_DIR / "concept-tree-edges.json").read_text(encoding="utf-8"))
     assert edges.keys() <= by_id.keys()
+    targets = {target for links in edges.values() for _, target in links}
+    assert targets <= by_id.keys()
     assert any(by_id[source]["origin"] == "curated" and links for source, links in edges.items())
     tree = (PAGES_DIR / "concept-tree.html").read_text(encoding="utf-8")
     for asset in ("mech-tree.css", "mech-tree.js", "portable-adapter.js"):
@@ -98,6 +100,7 @@ def test_aio_concept_page_content():
     ts_html = (PAGES_DIR / "aio" / "TrainingStrategy.html").read_text(encoding="utf-8")
     assert "TrainingStrategy</h1>" in ts_html
     assert "AIO:TrainingStrategy" in ts_html
+    assert 'href="../map.html?id=AIO%3ATrainingStrategy"' in ts_html
     assert "https://w3id.org/aio/TrainingStrategy" in ts_html
     assert "Curated AIMech Concepts Grounded to this Class" in ts_html
     assert "AdaMax" in ts_html
@@ -205,3 +208,60 @@ def test_embedding_map_and_unified_layout():
     assert 'class="page-search"' in adam_html
     assert 'action="../browse.html"' in adam_html
 
+
+
+def test_detail_dates_are_local_to_each_record(tmp_path, monkeypatch):
+    from scripts import render_pages
+
+    def read(path):
+        return path, yaml.safe_load(path.read_text(encoding="utf-8"))
+
+    aio = read(AIO_DIR / "TrainingStrategy.yaml")
+    first = read(CURATED_DIR / "Adam.yaml")
+    second = read(CURATED_DIR / "Sparsegen.yaml")
+    monkeypatch.setattr(render_pages, "load_all_records", lambda: ([aio], [first, second]))
+    before, after = tmp_path / "before", tmp_path / "after"
+    render_pages.render(before)
+    second[1]["curation"]["updated_at"] = "2099-01-01T00:00:00Z"
+    render_pages.render(after)
+
+    for page, stamp in [
+        ("curated/Adam.html", "record updated " + first[1]["curation"]["updated_at"][:10]),
+        ("aio/TrainingStrategy.html", "record imported " + aio[1]["provenance"]["imported_at"][:10]),
+    ]:
+        assert (before / page).read_bytes() == (after / page).read_bytes()
+        footer = (after / page).read_text(encoding="utf-8").split("<footer>")[1]
+        assert stamp in footer
+        assert "snapshot " not in footer
+
+    changed = (after / "curated/Sparsegen.html").read_text(encoding="utf-8")
+    assert "record updated 2099-01-01" in changed
+    for page in ("index.html", "browse.html", "map.html"):
+        assert "snapshot 2099-01-01" in (after / page).read_text(encoding="utf-8")
+
+
+def test_curated_map_links_use_snapshot_ids(tmp_path, monkeypatch):
+    from scripts import render_pages
+
+    # Deliberately put the absent record's name on the other record's point.
+    records = [
+        (tmp_path / name, yaml.safe_load((CURATED_DIR / name).read_text(encoding="utf-8")))
+        for name in ("Adam.yaml", "Sparsegen.yaml")
+    ]
+    included, absent = (record for _, record in records)
+    snapshot = tmp_path / "data/embeddings/corpus_map.json"
+    snapshot.parent.mkdir(parents=True)
+    snapshot.write_text(json.dumps({
+        "model": "example", "n": 1, "classes": ["curated:algorithm"],
+        "points": [[0, 0, 0, included["id"], absent["name"]]],
+    }), encoding="utf-8")
+    monkeypatch.setattr(render_pages, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(render_pages, "load_all_records", lambda: ([], records))
+    site = tmp_path / "site"
+    render_pages.render(site)
+    assert (site / "corpus_map.json").read_bytes() == snapshot.read_bytes()
+    outside = (site / "curated/Sparsegen.html").read_text(encoding="utf-8")
+    assert "map.html?" not in outside
+    assert "Absent from this map snapshot" in outside
+    inside = (site / "curated/Adam.html").read_text(encoding="utf-8")
+    assert 'href="../map.html?id=AIMech%3AAdam"' in inside

@@ -103,3 +103,77 @@ def test_seed_drift_fails_the_local_gate(monkeypatch):
 def test_missing_review_base_is_an_error_even_without_reports(tmp_path):
     reviews = load_script("record_review")
     assert reviews.main(["--repo-root", str(tmp_path), "check", "--base", ""]) == 1
+
+
+def test_pages_budget_runs_on_staged_artifact_before_upload():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/pages.yaml").read_text())
+    steps = workflow["jobs"]["deploy"]["steps"]
+    stage = next(i for i, step in enumerate(steps) if step["name"] == "Stage site")
+    upload = next(i for i, step in enumerate(steps)
+                  if step.get("uses", "").startswith("actions/upload-pages-artifact@"))
+    assert steps[upload]["with"]["path"] == "${{ runner.temp }}/site"
+    assert any(step.get("run") == 'python3 scripts/check_pages_budget.py "$RUNNER_TEMP/site"'
+               and "if" not in step and not step.get("continue-on-error")
+               for step in steps[stage + 1:upload])
+
+
+def test_pages_budget_counts_hidden_files_and_generated_assets(tmp_path):
+    budget = load_script("check_pages_budget")
+    (tmp_path / ".nojekyll").touch()
+    (tmp_path / "pages").mkdir()
+    (tmp_path / "pages/index.json").write_bytes(b"1234")
+    assert budget.measure(tmp_path, max_files=2, max_bytes=4) == (2, 4)
+    with pytest.raises(ValueError, match="bytes"):
+        budget.measure(tmp_path, max_files=2, max_bytes=3)
+    with pytest.raises(ValueError, match="files"):
+        budget.measure(tmp_path, max_files=1, max_bytes=4)
+
+
+def test_pages_budget_skips_only_upload_exclusions(tmp_path):
+    for directory in (tmp_path / ".git", tmp_path / "pages/.github"):
+        directory.mkdir(parents=True)
+        (directory / "omitted").write_bytes(b"ignored")
+    (tmp_path / "index.html").write_bytes(b"live")
+    (tmp_path / "pages/.gitignore").write_bytes(b"*")
+    assert load_script("check_pages_budget").measure(tmp_path, max_files=2, max_bytes=5) == (2, 5)
+
+
+def test_pages_budget_counts_each_published_name(tmp_path):
+    budget = load_script("check_pages_budget")
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    (assets / "page").write_bytes(b"live")
+    (tmp_path / "mirror").symlink_to(assets, target_is_directory=True)
+    (tmp_path / "index").symlink_to("mirror/page")
+    (tmp_path / "copy").hardlink_to(assets / "page")
+    assert budget.measure(tmp_path, max_files=4, max_bytes=16) == (4, 16)
+    with pytest.raises(ValueError, match="budget exceeded"):
+        budget.measure(tmp_path, max_bytes=15)
+    with pytest.raises(ValueError, match="budget exceeded"):
+        budget.measure(tmp_path, max_files=3)
+
+
+@pytest.mark.parametrize("target", ["../outside", "../outside/back"])
+def test_pages_budget_refuses_links_leaving_site(tmp_path, target):
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "index").touch()
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside/back").symlink_to(site / "index")
+    (site / "link").symlink_to(target)
+    with pytest.raises(ValueError, match="outside"):
+        load_script("check_pages_budget").measure(site)
+
+
+@pytest.mark.parametrize("target", [".", "second"])
+def test_pages_budget_refuses_directory_and_link_loops(tmp_path, target):
+    (tmp_path / "link").symlink_to(target)
+    (tmp_path / "second").symlink_to("link")
+    with pytest.raises(ValueError, match="loop"):
+        load_script("check_pages_budget").measure(tmp_path)
+
+
+def test_pages_budget_refuses_broken_links(tmp_path):
+    (tmp_path / "link").symlink_to("missing")
+    with pytest.raises(ValueError, match="broken"):
+        load_script("check_pages_budget").measure(tmp_path)

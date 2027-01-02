@@ -170,6 +170,11 @@ question, stating what was checked and what evidence would resolve it.
 
 ### 5. Write back
 
+When editing a curated record, preserve the original `curation.curator`,
+`curation.model` and `curation.agent_tool`, set `curation.updated_at` to the
+write time and record your own actor in the `just new-history` sidecar
+(see [curated concepts](../../../docs/curated-concepts.md)).
+
 For `data/curated/*.yaml`, use **direct guarded writes** validated by `uv run --locked aimech validate-curated`, record history via `just new-history`, and run `just check`:
 
 ```bash

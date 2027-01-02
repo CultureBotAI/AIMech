@@ -647,9 +647,11 @@ def render(out_dir: Path) -> None:
 
     # Render map.html and copy corpus_map.json if corpus_map.json exists
     corpus_map_path = REPO_ROOT / "data" / "embeddings" / "corpus_map.json"
+    map_ids: set[str] = set()
     if corpus_map_path.exists():
         shutil.copy(corpus_map_path, out_dir / "corpus_map.json")
-        map_data = json.loads(corpus_map_path.read_text(encoding="utf-8"))
+        map_data = json.loads((out_dir / "corpus_map.json").read_text(encoding="utf-8"))
+        map_ids = {point[3] for point in map_data["points"]}
         map_data["hrefs"] = {r["id"]: r["page"] for r in all_records}
         map_html = env.get_template("map.html").render(
             root="",
@@ -694,6 +696,8 @@ def render(out_dir: Path) -> None:
         c_html = env.get_template("curated_concept.html").render(
             root="../",
             c=c,
+            record_stamp=f"record updated {c['curation']['updated_at'][:10]}",
+            has_map_point=c["id"] in map_ids,
             kind_label=c["kind_label"],
             source_path=c["source_path"],
         )
@@ -704,6 +708,7 @@ def render(out_dir: Path) -> None:
         a_html = env.get_template("aio_concept.html").render(
             root="../",
             c=a,
+            record_stamp=f"record imported {a['provenance']['imported_at'][:10]}",
             source_path=a["source_path"],
         )
         (out_dir / "aio" / f"{a['slug']}.html").write_text(a_html, encoding="utf-8")

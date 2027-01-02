@@ -23,7 +23,7 @@
     <div class="facet-group">
       <label class="facet-label" for="map-search">Search concepts</label>
       <input id="map-search" type="search" placeholder="Filter by name, ID, or class…" autocomplete="off">
-      <div class="map-search-status" id="map-count"></div>
+      <div class="map-search-status" id="map-count" role="status"></div>
     </div>
 
     <div class="facet-group">
@@ -69,8 +69,7 @@
   const dpr = window.devicePixelRatio || 1;
   let W = 980, H = 640;
   function resize() {
-    const rect = canvas.parentElement.getBoundingClientRect();
-    W = Math.max(360, Math.floor(rect.width));
+    W = Math.max(1, canvas.parentElement.clientWidth);
     H = Math.max(420, Math.min(700, Math.floor(W * 0.66)));
     canvas.width = W * dpr;
     canvas.height = H * dpr;
@@ -165,14 +164,19 @@
   function sx(x) { return (PAD + x * (W - 2 * PAD)) * k + tx; }
   function sy(y) { return (PAD + (1 - y) * (H - 2 * PAD)) * k + ty; }
 
-  let query = '';
+  // Only a record link selects an exact ID. Class names can also be record IDs.
+  const initParams = new URLSearchParams(window.location.search);
+  let exact = Boolean(initParams.get('id'));
+  search.value = initParams.get('id') || initParams.get('q') || '';
+  let query = exact ? search.value : search.value.trim().toLowerCase();
   let hover = -1;
 
   function syncUrl() {
     if (!window.history || !window.history.replaceState) return;
     const params = new URLSearchParams(window.location.search);
-    if (query) params.set('q', query);
-    else params.delete('q');
+    params.delete('id');
+    params.delete('q');
+    if (query) params.set(exact ? 'id' : 'q', query);
     if (originFilter !== 'all') params.set('origin', originFilter);
     else params.delete('origin');
     const qs = params.toString();
@@ -181,6 +185,7 @@
 
   function match(p) {
     if (!query) return true;
+    if (exact) return p[3] === query;
     return p[4].toLowerCase().includes(query) ||
            p[3].toLowerCase().includes(query) ||
            D.classes[p[2]].toLowerCase().includes(query);
@@ -193,6 +198,7 @@
 
     const r = Math.max(2.4, Math.min(6.0, 3.0 * Math.sqrt(k)));
     let shown = 0, hits = 0;
+    let hoverVisible = false;
 
     if (query) {
       ctx.globalAlpha = 0.12;
@@ -218,8 +224,13 @@
       ctx.fill();
       shown++;
       hits++;
+      if (i === hover) hoverVisible = true;
     }
 
+    if (hover >= 0 && !hoverVisible) {
+      hover = -1;
+      tip.hidden = true;
+    }
     if (hover >= 0) {
       const p = D.points[hover];
       ctx.globalAlpha = 1;
@@ -230,7 +241,9 @@
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
-    countEl.textContent = query ? `${hits} / ${shown} matched` : `${shown} concepts shown`;
+    countEl.textContent = hits === 0
+      ? 'No matching points in this map snapshot with the current filters.'
+      : query ? `${hits} / ${shown} matched` : `${shown} concepts shown`;
   }
 
   function pick(mx, my) {
@@ -303,25 +316,20 @@
     draw();
   }, { passive: false });
 
-  search.addEventListener('input', () => {
+  function updateSearch() {
+    exact = false;
     query = search.value.trim().toLowerCase();
     syncUrl();
     draw();
-  });
+  }
+  search.addEventListener('input', updateSearch);
   search.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       search.value = '';
-      query = '';
-      syncUrl();
-      draw();
+      updateSearch();
     }
   });
 
-  const initParams = new URLSearchParams(window.location.search);
-  if (initParams.get('q')) {
-    search.value = initParams.get('q');
-    query = search.value.trim().toLowerCase();
-  }
   if (initParams.get('origin')) {
     const orig = initParams.get('origin');
     originBtns.forEach(btn => {

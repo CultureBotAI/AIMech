@@ -296,3 +296,18 @@ def test_prior_expansion_score_non_unit_variance_and_source_scope():
     assert "finite positive likelihood moment" in div_stmt
     assert "independently derived clarification" in div_stmt
     assert "Kullback–Leibler limit alpha->1 to the posterior covariance Cov_{g(theta|y)}(log p(y|theta)" in div_stmt
+
+
+@pytest.mark.parametrize("slug", [
+    # Original attribution in 6be8b2a9, a1e3a365 and 27428817, respectively.
+    "Eclat", "ExpectationMaximization", "GeneticAlgorithm", "GloVe",
+    "HiddenMarkovModel", "MarkovDecisionProcess", "MarkovRandomField",
+    "PartiallyObservableMarkovDecisionProcess",
+    "BarlowTwins", "VICReg",
+    "CLARANSClustering", "LargeMarginNearestNeighbor", "RelevantComponentAnalysis",
+])
+def test_original_curator_survives_review_edits(slug):
+    curation = read_record(ROOT / "data/curated" / f"{slug}.yaml")["curation"]
+    assert (curation["curator"], curation["model"], curation["agent_tool"]) == (
+        "Codex", "GPT-6", "Codex",
+    )
