@@ -268,3 +268,15 @@ def test_curated_map_links_use_snapshot_ids(tmp_path, monkeypatch):
     assert "Absent from this map snapshot" in outside
     inside = (site / "curated/Adam.html").read_text(encoding="utf-8")
     assert 'href="../map.html?id=AIMech%3AAdam"' in inside
+
+
+def test_html_indentation_preserves_formatted_blocks_and_word_breaks(tmp_path):
+    from scripts import render_pages
+
+    path = tmp_path / "page.html"
+    blocks = "".join(
+        f'<{tag} class="sample">\n    one\n  two\n</{tag}>'
+        for tag in ("pre", "code", "script", "style", "textarea")
+    )
+    render_pages.write_html(path, "  <b>A</b>\n    <i>B</i>\n  " + blocks)
+    assert path.read_text(encoding="utf-8") == "<b>A</b>\n<i>B</i>\n" + blocks

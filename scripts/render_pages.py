@@ -653,6 +653,17 @@ def template_environment() -> Environment:
     return env
 
 
+def write_html(path: Path, html: str) -> None:
+    """Drop indentation but keep line breaks between words and verbatim blocks intact."""
+    compact = re.sub(
+        r"<(pre|code|textarea|script|style)\b.*?</\1\s*>|^[ \t]+",
+        lambda match: match[0] if match[1] else "",
+        html,
+        flags=re.IGNORECASE | re.MULTILINE | re.DOTALL,
+    )
+    path.write_text(compact, encoding="utf-8")
+
+
 def render(out_dir: Path) -> None:
     env = template_environment()
     aio_raw, curated_raw = load_all_records()
@@ -1165,7 +1176,7 @@ def render(out_dir: Path) -> None:
         notice=curation_notice(curated_items, reviews_by_id),
         downloads=DOWNLOAD_FILES,
     )
-    (out_dir / "index.html").write_text(index_html, encoding="utf-8")
+    write_html(out_dir / "index.html", index_html)
 
     # Render schema.html: readable documentation generated from the LinkML schemas
     schema_html = env.get_template("schema.html").render(
@@ -1173,7 +1184,7 @@ def render(out_dir: Path) -> None:
         schemas=schemas,
         governs={"curated": (curated_count, "data/curated"), "aio": (aio_count, "data/aio")},
     )
-    (out_dir / "schema.html").write_text(schema_html, encoding="utf-8")
+    write_html(out_dir / "schema.html", schema_html)
 
     # Render browse.html
     browse_html = env.get_template("browse.html").render(
@@ -1185,12 +1196,12 @@ def render(out_dir: Path) -> None:
         kinds_meta=kinds_meta,
         branches_meta=branches_meta,
     )
-    (out_dir / "browse.html").write_text(browse_html, encoding="utf-8")
+    write_html(out_dir / "browse.html", browse_html)
 
     tree_html = env.get_template("concept-tree.html").render(
         root="", kind_labels=KIND_LABELS, branch_labels=BRANCH_LABELS,
     )
-    (out_dir / "concept-tree.html").write_text(tree_html, encoding="utf-8")
+    write_html(out_dir / "concept-tree.html", tree_html)
     # Publish the record-to-record edges of the network graph for on-demand detail.
     tree_edges = defaultdict(list)
     for edge in graph_edges:
@@ -1205,7 +1216,7 @@ def render(out_dir: Path) -> None:
     # Render 404.html. The Pages workflow also serves it from the artifact root for
     # every missing address, so its links are site-root-absolute (NOT_FOUND_ROOT).
     page_404_html = env.get_template("404.html").render(root=NOT_FOUND_ROOT)
-    (out_dir / "404.html").write_text(page_404_html, encoding="utf-8")
+    write_html(out_dir / "404.html", page_404_html)
 
     # Render map.html and copy corpus_map.json if corpus_map.json exists
     if map_data is not None:
@@ -1220,7 +1231,7 @@ def render(out_dir: Path) -> None:
             coverage=map_coverage(map_data, all_records, corpus_fingerprint(docs)),
             map_data_json=json.dumps(map_data, separators=(",", ":")).replace("</", "<\\/"),
         )
-        (out_dir / "map.html").write_text(map_html, encoding="utf-8")
+        write_html(out_dir / "map.html", map_html)
 
     # Render graph.html
     if (TEMPLATES_DIR / "graph.html").exists():
@@ -1231,7 +1242,7 @@ def render(out_dir: Path) -> None:
             kinds_meta=kinds_meta,
             branches_meta=branches_meta,
         )
-        (out_dir / "graph.html").write_text(graph_html, encoding="utf-8")
+        write_html(out_dir / "graph.html", graph_html)
 
     # Write index.json
     index_json_data = [
@@ -1262,7 +1273,7 @@ def render(out_dir: Path) -> None:
             kind_label=c["kind_label"],
             source_path=c["source_path"],
         )
-        (out_dir / "curated" / f"{c['slug']}.html").write_text(c_html, encoding="utf-8")
+        write_html(out_dir / "curated" / f"{c['slug']}.html", c_html)
 
     # Render aio/*.html
     for a in aio_items:
@@ -1272,7 +1283,7 @@ def render(out_dir: Path) -> None:
             record_stamp=f"record imported {a['provenance']['imported_at'][:10]}",
             source_path=a["source_path"],
         )
-        (out_dir / "aio" / f"{a['slug']}.html").write_text(a_html, encoding="utf-8")
+        write_html(out_dir / "aio" / f"{a['slug']}.html", a_html)
 
     # Render kinds/*.html
     for k_meta in kinds_meta:
@@ -1284,7 +1295,7 @@ def render(out_dir: Path) -> None:
             records=k_records,
             kinds_meta=kinds_meta,
         )
-        (out_dir / "kinds" / f"{k_id}.html").write_text(k_html, encoding="utf-8")
+        write_html(out_dir / "kinds" / f"{k_id}.html", k_html)
 
     # Render branches/*.html
     for b_meta in branches_meta:
@@ -1296,7 +1307,7 @@ def render(out_dir: Path) -> None:
             records=b_records,
             branches_meta=branches_meta,
         )
-        (out_dir / "branches" / f"{b_id}.html").write_text(b_html, encoding="utf-8")
+        write_html(out_dir / "branches" / f"{b_id}.html", b_html)
 
     # Root redirect index.html
     if out_dir.resolve() == PAGES_DIR.resolve():
