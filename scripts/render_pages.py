@@ -39,7 +39,7 @@ PAGES_DIR = REPO_ROOT / "pages"
 SCHEMA_DIR = REPO_ROOT / "src" / "aimech" / "schema"
 HISTORY_DIR = REPO_ROOT / "history"
 REVIEWS_DIR = REPO_ROOT / "reviews" / "structured"
-
+CORPUS_MAP = REPO_ROOT / "data" / "embeddings" / "corpus_map.json"
 
 GITHUB_REPO = "https://github.com/CultureBotAI/AIMech"
 GITHUB_BLOB = GITHUB_REPO + "/blob/main/"
@@ -585,6 +585,39 @@ def status_meanings(schemas: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
     return meanings
 
 
+def map_coverage(points: list[list[Any]], records: list[dict[str, Any]]) -> dict[str, Any]:
+    """How many of the listed records the text map plots, and why any are missing.
+
+    The map is drawn from data/embeddings/corpus_map.json, which is regenerated
+    separately from the records, so it can lag them. The reason given is derived
+    from the records: when every missing record is a curated concept created
+    after the newest plotted one, the map predates them.
+    """
+    by_id = {r["id"]: r for r in records}
+    plotted = {p[3] for p in points if p[3] in by_id}
+    missing = [r for r in records if r["id"] not in plotted]
+
+    def created(record: dict[str, Any]) -> str:
+        return str((record.get("curation") or {}).get("created_at") or "")
+
+    newest = max((created(by_id[i]) for i in plotted if by_id[i]["origin"] == "curated"), default="")
+    missing_curated = [r for r in missing if r["origin"] == "curated"]
+    created_missing = sorted(created(r) for r in missing_curated if created(r))
+    return {
+        "total": len(records),
+        "plotted": len(plotted),
+        "missing": len(missing),
+        "missing_curated": len(missing_curated),
+        "missing_aio": len(missing) - len(missing_curated),
+        "stale": sum(1 for p in points if p[3] not in by_id),
+        "first_missing": created_missing[0][:10] if created_missing else "",
+        "last_missing": created_missing[-1][:10] if created_missing else "",
+        "newest_plotted": newest[:10],
+        "predates_missing": bool(missing) and len(created_missing) == len(missing)
+        and bool(newest) and created_missing[0] > newest,
+    }
+
+
 def curation_notice(curated: list[dict[str, Any]],
                     reviews: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
     """Counts behind the landing page's statement of how curated records are produced."""
@@ -651,6 +684,9 @@ def render(out_dir: Path) -> None:
         for value in enum["permissible"]
     }
 
+    map_data = json.loads(CORPUS_MAP.read_text(encoding="utf-8")) if CORPUS_MAP.exists() else None
+    map_ids = {p[3] for p in map_data["points"]} if map_data else set()
+    env.globals["has_map"] = map_data is not None
 
     # Map AIO ID -> list of curated concepts that map to it
     aio_to_curated = defaultdict(list)
@@ -776,6 +812,7 @@ def render(out_dir: Path) -> None:
             "curation": doc.get("curation") or {},
             "sessions": sessions_by_id.get(doc["id"], []),
             "reviews": reviews_by_id.get(doc["id"], []),
+            "on_map": doc["id"] in map_ids,
             **feedback_urls(doc["id"], f"curated/{slug}.html", p.relative_to(REPO_ROOT).as_posix()),
             "page": f"curated/{slug}.html",
             "search_text": search_text,
@@ -870,6 +907,7 @@ def render(out_dir: Path) -> None:
             "mapped_curated": mapped_curated,
             "sessions": sessions_by_id.get(doc["id"], []),
             "reviews": reviews_by_id.get(doc["id"], []),
+            "on_map": doc["id"] in map_ids,
             **feedback_urls(doc["id"], f"aio/{slug}.html", p.relative_to(REPO_ROOT).as_posix()),
             "claims_count": 0,
             "sources_count": len(definition_sources),
@@ -1167,16 +1205,13 @@ def render(out_dir: Path) -> None:
     (out_dir / "404.html").write_text(page_404_html, encoding="utf-8")
 
     # Render map.html and copy corpus_map.json if corpus_map.json exists
-    corpus_map_path = REPO_ROOT / "data" / "embeddings" / "corpus_map.json"
-    map_ids: set[str] = set()
-    if corpus_map_path.exists():
-        shutil.copy(corpus_map_path, out_dir / "corpus_map.json")
-        map_data = json.loads((out_dir / "corpus_map.json").read_text(encoding="utf-8"))
-        map_ids = {point[3] for point in map_data["points"]}
+    if map_data is not None:
+        shutil.copy(CORPUS_MAP, out_dir / "corpus_map.json")
         map_data["hrefs"] = {r["id"]: r["page"] for r in all_records}
         map_html = env.get_template("map.html").render(
             root="",
             map_data=map_data,
+            coverage=map_coverage(map_data["points"], all_records),
             map_data_json=json.dumps(map_data, separators=(",", ":")).replace("</", "<\\/"),
         )
         (out_dir / "map.html").write_text(map_html, encoding="utf-8")
@@ -1218,7 +1253,6 @@ def render(out_dir: Path) -> None:
             root="../",
             c=c,
             record_stamp=f"record updated {c['curation']['updated_at'][:10]}",
-            has_map_point=c["id"] in map_ids,
             kind_label=c["kind_label"],
             source_path=c["source_path"],
         )

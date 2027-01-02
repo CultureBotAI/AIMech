@@ -584,6 +584,51 @@ def test_every_table_region_is_focusable_and_named():
             assert 'role="region"' in tag and 'tabindex="0"' in tag and 'aria-label="' in tag, (path, tag)
 
 
+# ----------------------------------------------------------------- text map --
+
+def map_points():
+    return json.loads((ROOT / "data/embeddings/corpus_map.json").read_text(encoding="utf-8"))["points"]
+
+
+def test_map_page_says_how_many_records_it_plots_and_why():
+    plotted = {point[3] for point in map_points()}
+    records = {record(p)["id"]: record(p) for p in [*CURATED.glob("*.yaml"), *AIO.glob("*.yaml")]}
+    missing = [r for i, r in records.items() if i not in plotted]
+    coverage = " ".join(re.sub(r"<[^>]+>", "", between(page("map.html"), 'id="map-coverage"', "</div>")).split())
+    assert f"plots {len(plotted & set(records))} of the {len(records)} concepts" in coverage
+    if missing:
+        assert f"The other {len(missing)}" in coverage
+        assert "data/embeddings/corpus_map.json" in coverage
+    created = sorted(r["curation"]["created_at"][:10] for r in missing if "curation" in r)
+    if missing and len(created) == len(missing):
+        assert f"created from {created[0]} to {created[-1]}" in coverage
+
+
+def test_map_coverage_reason_is_derived_from_the_records():
+    def rec(i, origin, created=None):
+        return {"id": i, "origin": origin, "curation": {"created_at": created} if created else {}}
+    points = [[0, 0, 0, "AIMech:A", "A"], [0, 0, 0, "AIO:X", "X"], [0, 0, 0, "AIMech:Old", "Old"]]
+    later = render_pages.map_coverage(points, [rec("AIMech:A", "curated", "2026-10-16T00:00:00Z"),
+                                               rec("AIO:X", "aio"),
+                                               rec("AIMech:B", "curated", "2026-10-18T00:00:00Z")])
+    assert (later["plotted"], later["missing"], later["stale"], later["predates_missing"]) == (2, 1, 1, True)
+    older = render_pages.map_coverage(points, [rec("AIMech:A", "curated", "2026-10-16T00:00:00Z"),
+                                               rec("AIMech:B", "curated", "2026-10-01T00:00:00Z"),
+                                               rec("AIO:Y", "aio")])
+    assert older["predates_missing"] is False and older["missing_aio"] == 1
+
+
+def test_record_pages_link_the_map_only_when_they_are_plotted():
+    plotted = {point[3] for point in map_points()}
+    for origin, folder in (("curated", CURATED), ("aio", AIO)):
+        for path in sorted(folder.glob("*.yaml")):
+            section = between(page(f"{origin}/{path.stem}.html"), "<!-- Cross-Mech Navigation -->", "</main>")
+            hrefs = [href for href, _ in Links(section).anchors]
+            on_map = any(href.startswith("../map.html?id=") for href in hrefs)
+            assert on_map == (record(path)["id"] in plotted), path.stem
+            assert on_map or "../map.html#map-coverage" in hrefs, path.stem
+
+
 # ------------------------------------------------------ visual alternative --
 
 @pytest.mark.parametrize(("relative", "bodies"), [
