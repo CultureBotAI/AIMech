@@ -577,6 +577,11 @@ def test_stylesheet_wraps_long_tokens_and_keeps_tables_scrollable():
     assert "overflow-wrap: anywhere" in css_rule(css, "main")
     assert "overflow-wrap: normal" in css_rule(css, ".table-wrap")
     assert "flex-wrap: wrap" in css_rule(css, ".breadcrumbs")
+    for selector in (".section-header", ".card-header"):
+        assert "flex-wrap: wrap" in css_rule(css, selector)
+    # Only header navigation is a row. The tree's nav stacks its own sections.
+    assert "display: flex" in css_rule(css, "header nav")
+    assert not re.search(r"^nav\s*\{", css, re.M)
     # A bare 1fr track sizes to its widest item, so an opened table could widen
     # the page; minmax(0, 1fr) keeps the stacked layout within the viewport.
     narrow = css[css.index("@media (max-width: 860px)"):]

@@ -159,6 +159,27 @@ def check_phone_layout(page):
         assert page.evaluate("document.documentElement.scrollWidth") == width
 
 
+def check_heading_words(page):
+    # Count labels should move below a long heading before a word splits.
+    for path, selector, width in (
+        ("curated/Adam.html", ".section-header > span", 390),
+        ("index.html", ".card-count", 390),
+    ):
+        page.set_viewport_size({"width": width, "height": 800})
+        page.goto((PAGES / path).as_uri())
+        labels = page.locator(selector)
+        assert labels.count()
+        assert labels.evaluate_all(r"""els => els.every(el => {
+            const text = el.firstChild;
+            const range = document.createRange();
+            return [...text.data.matchAll(/[A-Za-z]+/g)].every(match => {
+                range.setStart(text, match.index);
+                range.setEnd(text, match.index + match[0].length);
+                return range.getClientRects().length === 1;
+            });
+        })"""), path
+
+
 def check_map_width(page):
     url = (PAGES / "map.html").as_uri() + "?id=AIMech%3ADelayedRejectionAdaptiveMetropolis"
     for width in (320, 390):
@@ -181,6 +202,7 @@ def main():
             check_shared_map_point(page)
             check_table_filters(page)
             check_phone_layout(page)
+            check_heading_words(page)
             check_map_width(page)
         finally:
             browser.close()
