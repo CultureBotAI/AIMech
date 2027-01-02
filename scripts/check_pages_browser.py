@@ -164,6 +164,7 @@ def check_heading_words(page):
     for path, selector, width in (
         ("curated/Adam.html", ".section-header > span", 390),
         ("index.html", ".card-count", 390),
+        ("schema.html", ".schema-enum > p:not(.meta)", 390),
     ):
         page.set_viewport_size({"width": width, "height": 800})
         page.goto((PAGES / path).as_uri())
