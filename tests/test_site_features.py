@@ -509,6 +509,23 @@ def test_not_found_page_uses_only_site_root_absolute_links():
     assert 'cp pages/404.html "$RUNNER_TEMP/site/404.html"' in stage["run"]
 
 
+# --------------------------------------------------------------- skip link --
+
+FOCUSABLE = re.compile(r"<(a\s[^>]*href|input|select|button|textarea|summary)\b", re.I)
+
+
+def test_every_page_starts_with_a_skip_link_to_main():
+    pages = sorted(PAGES.rglob("*.html"))
+    assert len(pages) > 1900
+    for path in pages:
+        html = path.read_text(encoding="utf-8")
+        body = html[html.index("<body>"):]
+        first = FOCUSABLE.search(body)
+        assert body[first.start():].startswith('<a class="skip-link" href="#main-content">'), path
+        assert '<main id="main-content" tabindex="-1">' in html, path
+        assert not re.search(r"<[^>]*\sautofocus\b", html), path
+
+
 # ---------------------------------------------------------- feedback route --
 
 def test_every_record_page_links_a_prefilled_issue_for_that_record():
@@ -536,6 +553,51 @@ def test_feedback_notes_quote_the_repository_rules():
     assert render_pages.README_GENERATED_AIO in readme
     assert render_pages.CLAUDE_CURATED_EDITS in claude
     assert render_pages.CLAUDE_AIO_CORRECTIONS in claude
+
+
+# --------------------------------------------------------------- responsive --
+
+def css_rule(css: str, selector: str) -> str:
+    match = re.search(r"(?:^|\n)" + re.escape(selector) + r"\s*\{([^}]*)\}", css)
+    assert match, selector
+    return match.group(1)
+
+
+def test_stylesheet_wraps_long_tokens_and_keeps_tables_scrollable():
+    css = (TEMPLATES / "style.css").read_text(encoding="utf-8")
+    assert "overflow-wrap: anywhere" in css_rule(css, "main")
+    assert "overflow-wrap: normal" in css_rule(css, ".table-wrap")
+    assert "flex-wrap: wrap" in css_rule(css, ".breadcrumbs")
+    # A bare 1fr track sizes to its widest item, so an opened table could widen
+    # the page; minmax(0, 1fr) keeps the stacked layout within the viewport.
+    narrow = css[css.index("@media (max-width: 860px)"):]
+    assert "grid-template-columns: minmax(0, 1fr);" in css_rule(narrow, "  .browse-layout")
+    # The two dark-theme declarations of every token block stay identical.
+    explicit = re.findall(r':root\[data-theme="dark"\]\s*\{([^}]*)\}', css)
+    system = re.findall(r':root:not\(\[data-theme="light"\]\)\s*\{([^}]*)\}', css)
+    assert explicit and [" ".join(b.split()) for b in explicit] == [" ".join(b.split()) for b in system]
+
+
+def test_every_table_region_is_focusable_and_named():
+    for path in [*TEMPLATES.glob("*.html"), PAGES / "curated/Adam.html", PAGES / "browse.html"]:
+        for tag in re.findall(r'<div class="table-wrap"[^>]*>', path.read_text(encoding="utf-8")):
+            assert 'role="region"' in tag and 'tabindex="0"' in tag and 'aria-label="' in tag, (path, tag)
+
+
+# ------------------------------------------------------ visual alternative --
+
+@pytest.mark.parametrize(("relative", "bodies"), [
+    ("map.html", ["map-table-body"]),
+    ("graph.html", ["graph-node-body", "graph-edge-body"]),
+])
+def test_canvas_views_offer_a_table_of_what_they_plot(relative, bodies):
+    html = page(relative)
+    disclosure = between(html, '<details class="data-table"', "</details>")
+    assert "<summary>View data as table</summary>" in disclosure
+    for body in bodies:
+        assert f'<tbody id="{body}"></tbody>' in disclosure
+    assert "addEventListener('toggle', renderTable)" in html
+    assert "<noscript>" in between(html, '<div class="map-wrap">', "<details")
 
 
 # ---------------------------------------------------------- curation notice --
@@ -589,3 +651,67 @@ def test_record_pages_explain_their_status_beside_it(relative, meanings):
     assert f"<summary>What <code>{status}</code> means</summary>" in disclosure
     assert f"“{meaning['description']}”" in disclosure
     assert f"schema.html#{meaning['anchor']}" in disclosure
+
+
+# ------------------------------------------------- listing state and access --
+
+@pytest.mark.parametrize("relative", ["browse.html", "kinds/architecture.html", "branches/Bias.html"])
+def test_listings_announce_counts_and_report_empty_results(relative):
+    html = page(relative)
+    assert '<div class="filter-count" role="status" aria-live="polite">' in html
+    assert '<p class="empty-state" id="emptyResults" hidden>' in html
+
+
+def test_listing_script_restores_only_offered_values():
+    script = (TEMPLATES / "record-browser.js").read_text(encoding="utf-8")
+    assert "if (control.selectedIndex < 0) control.selectedIndex = 0;" in script
+    assert "if (typed) params.set('q', typed);" in script
+    assert "emptyResults.hidden = unavailable || visibleCount !== 0" in script
+
+
+# ---------------------------------------------------------- sibling routes --
+
+# The fleet's verified sibling routes (X-Mech unified standard, 2026-10-25): each
+# Mech's search route and the two specific-record routes. A link elsewhere on a
+# sibling site is a guess nothing here can check.
+VERIFIED_SIBLING_ROUTES = (
+    "https://culturebotai.github.io/CultureMech/app/browser.html?q=",
+    "https://culturebotai.github.io/MediaIngredientMech/browser.html?q=",
+    "https://culturebotai.github.io/CommunityMech/browser.html?q=",
+    "https://culturebotai.github.io/TraitMech/pages/browse.html?q=",
+    "https://culturebotai.github.io/proteintraitsmech/browse.html?q=",
+    "https://culturebotai.github.io/AntibioticMech/pages/browse.html?q=",
+    "https://culturebotai.github.io/CellStructureMech/pages/browse.html?q=",
+    "https://culturebotai.github.io/HabitatMech/pages/browse.html?q=",
+    "https://culturebotai.github.io/NaturalProductMech/pages/browse.html?q=",
+    "https://culturebotai.github.io/TaxonMech/pages/browse.html?q=",
+    "https://culturebotai.github.io/TaxonMech/pages/taxon.html?id=NCBITaxon:",
+    "https://culturebotai.github.io/PathwayMech/pages/browse.html?q=",
+    "https://culturebotai.github.io/PathwayMech/pages/records/",
+    "https://culturebotai.github.io/DUFMech/index.html?q=",
+    "https://culturebotai.github.io/CMMMech/pages/browse.html?q=",
+)
+# Site roots carry no query; each answered HTTP 200 on 2026-10-25.
+SIBLING_SITE_ROOTS = {
+    f"https://culturebotai.github.io/{name}/" for name in (
+        "CultureMech", "MediaIngredientMech", "CommunityMech", "TraitMech", "proteintraitsmech",
+        "AntibioticMech", "CellStructureMech", "NaturalProductMech", "DUFMech", "PathwayMech",
+        "TaxonMech", "HabitatMech", "CMMMech", "mechs")
+}
+FLEET_URL = re.compile(r"https?://culturebotai\.github\.io/[^\s\"'<>)]*")
+
+
+def unverified_sibling_urls(text: str) -> set[str]:
+    return {url for url in FLEET_URL.findall(text)
+            if not url.startswith("https://culturebotai.github.io/AIMech/")
+            and url not in SIBLING_SITE_ROOTS and not url.startswith(VERIFIED_SIBLING_ROUTES)}
+
+
+def test_every_sibling_url_uses_a_verified_route():
+    sources = [*TEMPLATES.glob("*.html"), ROOT / "scripts/render_pages.py"]
+    built = [*PAGES.rglob("*.html")]
+    found = {str(p.relative_to(ROOT)): urls for p in sources + built
+             if (urls := unverified_sibling_urls(p.read_text(encoding="utf-8")))}
+    assert found == {}
+    # Not vacuous: the pages do link sibling sites.
+    assert any(FLEET_URL.findall(p.read_text(encoding="utf-8")) for p in built[:5])

@@ -103,7 +103,8 @@
     }
 
     function applyFilters() {
-      var query = (searchInput ? searchInput.value : '').trim().toLowerCase();
+      var typed = (searchInput ? searchInput.value : '').trim();
+      var query = typed.toLowerCase();
       var sortMode = (sortSelect ? sortSelect.value : 'name-asc');
       var origin = (originSelect ? originSelect.value : 'all');
       var kind = (kindSelect ? kindSelect.value : 'all');
@@ -173,7 +174,7 @@
         if (selectedContent.has(key)) params.set('content-' + key, selectedContent.get(key));
         else params.delete('content-' + key);
       });
-      if (query) params.set('q', query);
+      if (typed) params.set('q', typed);
       if (sortMode && sortMode !== 'name-asc') params.set('sort', sortMode);
       if (origin !== 'all') params.set('origin', origin);
       if (kind !== 'all') params.set('kind', kind);
