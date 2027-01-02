@@ -1,5 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Text Embedding Map — AIMech{% endblock %}
+{% block browse_styles %}
+<style>
+  #corpus-map:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #map-choices {
+    width: min(30rem, 100% - 2rem);
+    color: var(--ink);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  #map-choices::backdrop { background: rgb(0 0 0 / 35%); }
+  #map-choices form { display: flex; justify-content: space-between; align-items: center; }
+  #map-links { margin-top: .5rem; max-height: calc(100dvh - 8rem); overflow-y: auto; }
+  #map-links a { display: block; padding: .3rem; line-height: 1.3; overflow-wrap: anywhere; }
+  #map-links a:focus-visible { outline-offset: -2px; }
+</style>
+{% endblock %}
 {% block content %}
 <div class="page-top-bar">
   <nav class="breadcrumbs"><a href="{{ root }}index.html">AIMech</a> / <span>Text map</span></nav>
@@ -14,7 +31,7 @@
   {{ map_data.n }} AIMech concepts (curated records and AIO ontology classes) embedded with
   <code>{{ map_data.model }}</code> over names, definitions, synonyms, classification,
   computational roles, and relationships, projected to 2D with PaCMAP. Points are colored by
-  origin and kind/branch; click a point to open its concept page.
+  origin and kind/branch. Select a point to open its concept or choose among concepts that share it.
 </p>
 
 <div class="browse-layout">
@@ -46,12 +63,21 @@
 
   <div class="browse-main">
     <div class="map-wrap">
-      <canvas id="corpus-map" width="980" height="640"></canvas>
-      <div id="map-tip" class="map-tip" hidden></div>
-      <div class="map-hint">scroll to zoom · drag to pan · double-click to reset · click point to open concept · Esc clears filter</div>
+      <canvas id="corpus-map" width="980" height="640" tabindex="0"
+              aria-label="Concept map" aria-describedby="map-hint"></canvas>
+      <div id="map-tip" class="map-tip" role="status" hidden></div>
+      <div class="map-hint" id="map-hint">Scroll to zoom · drag to pan · double-click to reset · Esc to clear search · arrow keys to move between points · Enter to open</div>
     </div>
   </div>
 </div>
+
+<dialog id="map-choices" aria-labelledby="map-choices-title">
+  <form method="dialog">
+    <strong id="map-choices-title">Concepts at this point</strong>
+    <button class="pill">Close</button>
+  </form>
+  <div id="map-links"></div>
+</dialog>
 
 <script id="corpus-map-data" type="application/json">{{ map_data_json | safe }}</script>
 <script>
@@ -60,6 +86,8 @@
   const canvas = document.getElementById('corpus-map');
   const ctx = canvas.getContext('2d');
   const tip = document.getElementById('map-tip');
+  const choices = document.getElementById('map-choices');
+  const links = document.getElementById('map-links');
   const controls = document.getElementById('map-controls');
   const toggleHolder = document.getElementById('map-toggle-holder');
   const search = document.getElementById('map-search');
@@ -104,7 +132,7 @@
         pills[i].classList.toggle('off', !anyOff);
       }
     }
-    draw();
+    filterPoints();
   };
   toggleHolder.appendChild(allBtn);
 
@@ -141,7 +169,7 @@
         active[i] = !active[i];
         b.classList.toggle('off', !active[i]);
       }
-      draw();
+      filterPoints();
     };
     controls.appendChild(b);
     pills.push(b);
@@ -155,7 +183,7 @@
         p.style.display = matchesOrigin(idx) ? '' : 'none';
       });
       syncUrl();
-      draw();
+      filterPoints();
     });
   });
 
@@ -191,6 +219,21 @@
            D.classes[p[2]].toLowerCase().includes(query);
   }
 
+  // Group only exact coordinate matches, after applying every filter.
+  let positions = [];
+  function filterPoints() {
+    const groups = new Map();
+    for (const p of D.points) {
+      if (!active[p[2]] || !matchesOrigin(p[2]) || !match(p)) continue;
+      const key = `${p[0]},${p[1]}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(p);
+    }
+    positions = Array.from(groups.values());
+    hover = -1;
+    draw();
+  }
+
   function draw() {
     colors = palette();
     pills.forEach((b, i) => { b.querySelector('.sw').style.background = colors[i]; });
@@ -198,7 +241,6 @@
 
     const r = Math.max(2.4, Math.min(6.0, 3.0 * Math.sqrt(k)));
     let shown = 0, hits = 0;
-    let hoverVisible = false;
 
     if (query) {
       ctx.globalAlpha = 0.12;
@@ -214,31 +256,34 @@
     }
 
     ctx.globalAlpha = 0.86;
-    for (let i = 0; i < D.points.length; i++) {
-      const p = D.points[i];
-      if (!active[p[2]] || !matchesOrigin(p[2])) continue;
-      if (query && !match(p)) continue;
-      ctx.fillStyle = colors[p[2]];
-      ctx.beginPath();
-      ctx.arc(sx(p[0]), sy(p[1]), query ? r * 1.25 : r, 0, 6.2832);
-      ctx.fill();
-      shown++;
-      hits++;
-      if (i === hover) hoverVisible = true;
+    for (const group of positions) {
+      for (const p of group) {
+        ctx.fillStyle = colors[p[2]];
+        ctx.beginPath();
+        ctx.arc(sx(p[0]), sy(p[1]), query ? r * 1.25 : r, 0, 6.2832);
+        ctx.fill();
+        shown++;
+        hits++;
+      }
     }
 
-    if (hover >= 0 && !hoverVisible) {
-      hover = -1;
-      tip.hidden = true;
-    }
     if (hover >= 0) {
-      const p = D.points[hover];
+      const group = positions[hover];
+      const p = group[0];
       ctx.globalAlpha = 1;
       ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim() || '#16191d';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(sx(p[0]), sy(p[1]), r + 3.5, 0, 6.2832);
       ctx.stroke();
+      tip.innerHTML = group.length > 1
+        ? `<strong>${group.length} concepts at this point</strong><br>Click or press Enter for links`
+        : `<strong>${esc(p[4])}</strong><br><span>${esc(p[3])} · ${esc(D.classes[p[2]])}</span>`;
+      tip.hidden = false;
+      tip.style.left = Math.max(8, Math.min(W - tip.offsetWidth - 8, sx(p[0]) + 12)) + 'px';
+      tip.style.top = Math.max(8, Math.min(H - tip.offsetHeight - 8, sy(p[1]) - tip.offsetHeight)) + 'px';
+    } else {
+      tip.hidden = true;
     }
     ctx.globalAlpha = 1;
     countEl.textContent = hits === 0
@@ -246,17 +291,37 @@
       : query ? `${hits} / ${shown} matched` : `${shown} concepts shown`;
   }
 
-  function pick(mx, my) {
+  function pick(e) {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    if (mx < 0 || my < 0 || mx > W || my > H) return -1;
     let best = -1, bestD = 12 * 12;
-    for (let i = 0; i < D.points.length; i++) {
-      const p = D.points[i];
-      if (!active[p[2]] || !matchesOrigin(p[2])) continue;
-      if (query && !match(p)) continue;
+    for (let i = 0; i < positions.length; i++) {
+      const p = positions[i][0];
       const dx = sx(p[0]) - mx, dy = sy(p[1]) - my;
       const d = dx * dx + dy * dy;
       if (d < bestD) { bestD = d; best = i; }
     }
     return best;
+  }
+
+  function openPoint(index) {
+    const group = positions[index];
+    if (!group || !D.hrefs) return;
+    if (group.length === 1) {
+      const href = D.hrefs[group[0][3]];
+      if (href) window.location.href = href;
+      return;
+    }
+    links.replaceChildren();
+    for (const [, , , id, name] of group) {
+      const link = document.createElement('a');
+      link.href = D.hrefs[id];
+      link.textContent = name;
+      links.append(link);
+    }
+    choices.showModal();
+    links.firstElementChild.focus();
   }
 
   let drag = null, moved = false;
@@ -265,41 +330,39 @@
     moved = false;
   });
   window.addEventListener('mousemove', (e) => {
+    if (choices.open) return;
     if (drag) {
       if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 3) moved = true;
       tx = e.clientX - drag.x;
       ty = e.clientY - drag.y;
-      tip.hidden = true;
+      hover = -1;
       draw();
       return;
     }
-    const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-    if (mx < 0 || my < 0 || mx > W || my > H) {
-      if (hover !== -1) { hover = -1; tip.hidden = true; draw(); }
-      return;
-    }
-    const h = pick(mx, my);
+    const h = pick(e);
     if (h !== hover) { hover = h; draw(); }
-    if (h >= 0) {
-      const p = D.points[h];
-      tip.innerHTML = `<strong>${esc(p[4])}</strong><br><span>${esc(p[3])} · ${esc(D.classes[p[2]])}</span>`;
-      tip.style.left = Math.min(W - 240, Math.max(8, mx + 12)) + 'px';
-      tip.style.top = Math.max(8, my - 36) + 'px';
-      tip.hidden = false;
-      canvas.style.cursor = 'pointer';
-    } else {
-      tip.hidden = true;
-      canvas.style.cursor = 'grab';
-    }
+    canvas.style.cursor = h >= 0 ? 'pointer' : 'grab';
   });
   window.addEventListener('mouseup', () => { drag = null; });
 
-  canvas.addEventListener('click', () => {
-    if (moved || hover < 0) return;
-    const id = D.points[hover][3];
-    const href = D.hrefs && D.hrefs[id];
-    if (href) window.location.href = href;
+  canvas.addEventListener('click', (e) => {
+    if (!moved) openPoint(pick(e));
+  });
+
+  canvas.addEventListener('keydown', (e) => {
+    if (!positions.length) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openPoint(Math.max(0, hover));
+      return;
+    }
+    const step = {ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1}[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const n = positions.length;
+    if (hover < 0) hover = step > 0 ? 0 : n - 1;
+    else hover = (hover + step + n) % n;
+    draw();
   });
 
   canvas.addEventListener('dblclick', () => { k = 1; tx = 0; ty = 0; draw(); });
@@ -320,11 +383,15 @@
     exact = false;
     query = search.value.trim().toLowerCase();
     syncUrl();
-    draw();
+    filterPoints();
   }
   search.addEventListener('input', updateSearch);
   search.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
+    if (e.key === 'Enter' && positions.length) {
+      canvas.focus();
+      hover = 0;
+      draw();
+    } else if (e.key === 'Escape') {
       search.value = '';
       updateSearch();
     }
@@ -345,7 +412,7 @@
 
   window.addEventListener('resize', () => { resize(); draw(); });
   new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  draw();
+  filterPoints();
 })();
 </script>
 {% endblock %}
