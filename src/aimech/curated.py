@@ -3,13 +3,13 @@
 import os
 import unicodedata
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import yaml
 
-from aimech.history import validate_references
+from aimech.history import read_history, validate_references
 from aimech.importer import AIO, load_source
 from aimech.validation import read_record, schema_validator
 
@@ -106,6 +106,18 @@ def validate_curated_record(record):
     return sorted(errors)
 
 
+def latest_record_changes(root: Path):
+    """Use record targets directly because history_refs are optional."""
+    changes = defaultdict(list)
+    for path in (root / "history/records").glob("*/*.yaml"):
+        data, problems = read_history(path, root)
+        if problems:
+            continue  # validate-history reports invalid sidecars.
+        if any(event["outcome"] == "changed" for event in data["events"]):
+            changes[data["target"]["path"]].append(data["session"]["timestamp"])
+    return {target: max(times, key=datetime.fromisoformat) for target, times in changes.items()}
+
+
 def validate_curated(root: Path):
     """Validate the complete curated collection, AIO mappings and exact-name collisions."""
     root = root.resolve()
@@ -138,6 +150,7 @@ def validate_curated(root: Path):
                     paths.append(path)
     if not paths:
         errors.append("curated corpus must contain at least one record")
+    latest = latest_record_changes(root)
     for path in sorted(paths):
         try:
             record = read_record(path)
@@ -145,6 +158,12 @@ def validate_curated(root: Path):
             if problems:
                 errors.extend(f"{path.relative_to(root)}: {problem}" for problem in problems)
                 continue
+            relative = path.relative_to(root).as_posix()
+            changed = latest.get(relative)
+            updated = datetime.fromisoformat(record["curation"]["updated_at"])
+            if changed and datetime.fromisoformat(changed) - updated > timedelta(minutes=10):
+                errors.append(f"{relative}: curation.updated_at is more than 10 minutes "
+                              f"before the latest recorded change ({changed})")
             identifier = record["id"]
             if identifier in identifiers:
                 errors.append(f"duplicate curated ID: {identifier}")

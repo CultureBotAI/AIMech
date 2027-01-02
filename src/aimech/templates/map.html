@@ -34,6 +34,29 @@
   origin and kind/branch. Select a point to open its concept or choose among concepts that share it.
 </p>
 
+<div class="callout map-coverage" id="map-coverage">
+  {% if coverage.missing %}
+  <p>This map plots <strong>{{ coverage.plotted }}</strong> of the <strong>{{ coverage.total }}</strong>
+    concepts this site lists.
+    {% if coverage.missing_aio %}The other {{ coverage.missing }} ({{ coverage.missing_curated }} curated, {{ coverage.missing_aio }} AIO) have{% else %}The other {{ coverage.missing }} are curated concepts with{% endif %}
+    no coordinates in <code>data/embeddings/corpus_map.json</code>, the embedding file the map is drawn from.
+    They are listed in <a href="{{ root }}browse.html">Browse</a> and appear here once the
+    embeddings are regenerated (<code>just embed</code>, then <code>just embed-map</code>).</p>
+  {% else %}
+  <p>This map plots all <strong>{{ coverage.total }}</strong> concepts this site lists.</p>
+  {% endif %}
+  {% if coverage.matches is false %}
+  <p>The map was built from different record text. Its saved fingerprint differs from the current one.</p>
+  {% elif coverage.matches is true %}
+  <p>The saved fingerprint matches the current record text.</p>
+  {% else %}
+  <p>The map has no saved fingerprint to compare with the current record text.</p>
+  {% endif %}
+  {% if coverage.stale %}
+  <p>{{ coverage.stale }} plotted point{% if coverage.stale != 1 %}s name records{% else %} names a record{% endif %} no longer in the corpus.</p>
+  {% endif %}
+</div>
+
 <div class="browse-layout">
   <aside class="facet-sidebar" aria-label="Embedding map filters">
     <h2 style="font-size: 0.95rem; margin: 0;">Filter map</h2>
@@ -68,6 +91,27 @@
       <div id="map-tip" class="map-tip" role="status" hidden></div>
       <div class="map-hint" id="map-hint">Scroll to zoom · drag to pan · double-click to reset · Esc to clear search · arrow keys to move between points · Enter to open</div>
     </div>
+    <noscript><p class="empty-state">The map and its table need JavaScript. Every concept has a static page, listed in <a href="{{ root }}browse.html">Browse</a>.</p></noscript>
+    <details class="data-table" id="map-table">
+      <summary>View data as table</summary>
+      <p class="meta" id="map-table-status" role="status"></p>
+      <div class="table-wrap" role="region" tabindex="0" aria-label="Concepts plotted on the embedding map">
+        <table>
+          <caption class="meta">The points the map currently shows, with the coordinates it plots (0 to 1 on each axis).</caption>
+          <thead>
+            <tr>
+              <th scope="col">Concept</th>
+              <th scope="col">Identifier</th>
+              <th scope="col">Origin</th>
+              <th scope="col">Kind / Branch</th>
+              <th scope="col">x</th>
+              <th scope="col">y</th>
+            </tr>
+          </thead>
+          <tbody id="map-table-body"></tbody>
+        </table>
+      </div>
+    </details>
   </div>
 </div>
 
@@ -117,6 +161,10 @@
   for (const p of D.points) counts[p[2]]++;
 
   const active = new Array(D.classes.length).fill(true);
+  const tableBox = document.getElementById('map-table');
+  const tableBody = document.getElementById('map-table-body');
+  const tableStatus = document.getElementById('map-table-status');
+
   let originFilter = 'all';
   const pills = [];
 
@@ -230,6 +278,7 @@
       groups.get(key).push(p);
     }
     positions = Array.from(groups.values());
+    renderTable();
     hover = -1;
     draw();
   }
@@ -290,6 +339,24 @@
       ? 'No matching points in this map snapshot with the current filters.'
       : query ? `${hits} / ${shown} matched` : `${shown} concepts shown`;
   }
+
+  // Text alternative to the canvas: the points it currently plots, rendered from
+  // the same data only while the disclosure is open, and kept in step with the
+  // filters. Each row opens the same page a click on its point does.
+  function renderTable() {
+    if (!tableBox.open) return;
+    const rows = [];
+    for (const p of positions.flat()) {
+      const href = D.hrefs && D.hrefs[p[3]];
+      const cls = D.classes[p[2]];
+      rows.push('<tr><td>' + (href ? '<a href="' + esc(href) + '">' + esc(p[4]) + '</a>' : esc(p[4])) +
+        '</td><td><code>' + esc(p[3]) + '</code></td><td>' + (cls.startsWith('curated:') ? 'Curated' : 'AIO') +
+        '</td><td>' + esc(formatClassLabel(cls)) + '</td><td>' + esc(p[0]) + '</td><td>' + esc(p[1]) + '</td></tr>');
+    }
+    tableBody.innerHTML = rows.join('');
+    tableStatus.textContent = rows.length + ' of ' + D.points.length + ' plotted concepts match the current filters.';
+  }
+  tableBox.addEventListener('toggle', renderTable);
 
   function pick(e) {
     const rect = canvas.getBoundingClientRect();

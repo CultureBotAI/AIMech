@@ -103,6 +103,32 @@ def test_collection_checks_aio_identity_and_pin(corpus, record, field, value, fr
     assert fragment in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(("stamp", "outcome", "expected"), [
+    ("2026-01-01T00:10:00Z", "changed", 0),
+    ("2026-01-12T00:00:00Z", "changed", 1),
+    ("2026-01-12T00:00:00Z", "no_change", 0),
+])
+def test_updated_at_tracks_the_latest_changed_session(corpus, stamp, outcome, expected, capsys):
+    folder = corpus / "history/records/ExampleMethod"
+    folder.mkdir(parents=True)
+    for when, result in [("2026-01-01T00:00:00Z", "changed"), (stamp, outcome)]:
+        session = when.replace(":", "") + "-tester-123abc"
+        sidecar = {
+            "history_version": 1,
+            "target": {"kind": "record", "slug": "ExampleMethod",
+                       "path": "data/curated/ExampleMethod.yaml"},
+            "session": {"id": session, "timestamp": when,
+                        "actors": [{"type": "human", "name": "tester"}]},
+            "events": [{"type": "EDIT", "outcome": result,
+                        "summary": "Fixture edit", "details": "Check the edit timestamp."}],
+        }
+        (folder / f"{session}.yaml").write_text(yaml.safe_dump(sidecar))
+    assert validate_curated(corpus) == expected
+    if expected:
+        output = capsys.readouterr().out
+        assert "ExampleMethod.yaml" in output and "updated_at" in output and stamp in output
+
+
 def test_cross_record_alias_collision_and_filename(corpus, record, capsys):
     record["id"] = "AIMech:AnotherMethod"
     record["name"] = "Another test method"

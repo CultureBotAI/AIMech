@@ -247,7 +247,7 @@ def test_curated_map_links_use_snapshot_ids(tmp_path, monkeypatch):
 
     # Deliberately put the absent record's name on the other record's point.
     records = [
-        (tmp_path / name, yaml.safe_load((CURATED_DIR / name).read_text(encoding="utf-8")))
+        (CURATED_DIR / name, yaml.safe_load((CURATED_DIR / name).read_text(encoding="utf-8")))
         for name in ("Adam.yaml", "Sparsegen.yaml")
     ]
     included, absent = (record for _, record in records)
@@ -257,13 +257,26 @@ def test_curated_map_links_use_snapshot_ids(tmp_path, monkeypatch):
         "model": "example", "n": 1, "classes": ["curated:algorithm"],
         "points": [[0, 0, 0, included["id"], absent["name"]]],
     }), encoding="utf-8")
-    monkeypatch.setattr(render_pages, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(render_pages, "CORPUS_MAP", snapshot)
     monkeypatch.setattr(render_pages, "load_all_records", lambda: ([], records))
     site = tmp_path / "site"
     render_pages.render(site)
     assert (site / "corpus_map.json").read_bytes() == snapshot.read_bytes()
+    assert "no saved fingerprint" in (site / "map.html").read_text(encoding="utf-8")
     outside = (site / "curated/Sparsegen.html").read_text(encoding="utf-8")
     assert "map.html?" not in outside
     assert "Absent from this map snapshot" in outside
     inside = (site / "curated/Adam.html").read_text(encoding="utf-8")
     assert 'href="../map.html?id=AIMech%3AAdam"' in inside
+
+
+def test_html_indentation_preserves_formatted_blocks_and_word_breaks(tmp_path):
+    from scripts import render_pages
+
+    path = tmp_path / "page.html"
+    blocks = "".join(
+        f'<{tag} class="sample">\n    one\n  two\n</{tag}>'
+        for tag in ("pre", "code", "script", "style", "textarea")
+    )
+    render_pages.write_html(path, "  <b>A</b>\n    <i>B</i>\n  " + blocks)
+    assert path.read_text(encoding="utf-8") == "<b>A</b>\n<i>B</i>\n" + blocks

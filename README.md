@@ -88,7 +88,8 @@ retain their own notices and are governed by the pinned upstream manifest.
 The deployment workflow checks the staged directory before upload. Like the
 upload action, it skips `.git` and `.github` at any depth and counts each
 published file name and its uncompressed bytes, including the root redirect,
-both `.nojekyll` files and generated assets. It follows links within the site
+both `.nojekyll` files, the root 404 page and the complete record download.
+It follows links within the site
 and rejects broken links, loops and links that leave the site.
 Main at `313f6e06e87a` staged
 1,973 files and 61,851,667 bytes. The limits allow at least 25% growth,
@@ -105,7 +106,10 @@ To reproduce the deployment check locally from the repository root, run
   trap 'rm -r "$site"' EXIT
   cp index.html "$site/"
   cp -r pages "$site/"
+  cp pages/404.html "$site/404.html"
   touch "$site/.nojekyll"
+  uv run --locked python scripts/export_records.py --out "$site/pages/downloads" --commit "$(git rev-parse HEAD)"
   python3 scripts/check_pages_budget.py "$site"
+  jq -es '.[0].records == (.[1] | length) or error("Download and catalogue record counts differ")' "$site/pages/downloads/manifest.json" "$site/pages/index.json"
 )
 ```

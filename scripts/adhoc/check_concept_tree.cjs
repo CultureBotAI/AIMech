@@ -6,6 +6,15 @@ const path = require("node:path");
 const {parseArgs} = require("node:util");
 const { chromium } = require("playwright");
 
+async function checkSkip(page) {
+  const address = page.url();
+  const skip = page.getByRole("link", {name: "Skip to main content", exact: true});
+  assert.equal(await skip.count(), 1);
+  await skip.press("Enter");
+  assert.equal(page.url(), address, "Skipping navigation must preserve the tree selection");
+  assert.equal(await page.locator("main:focus").count(), 1);
+}
+
 async function verify(browser, base, width, checkLocalFiles) {
   const page = await browser.newPage({viewport: {width, height: 850}});
   const errors = [];
@@ -50,6 +59,7 @@ async function verify(browser, base, width, checkLocalFiles) {
     assert.ok(algorithms.length > 50);
     await page.getByRole("link", {name: "Next", exact: true}).click();
     await page.getByText("Page 2 of ", {exact: false}).last().waitFor({state: "attached"});
+    await checkSkip(page);
     const selection = page.locator(".mt-record").first();
     const id = await selection.locator(".mt-id").textContent();
     assert.ok(algorithms.some(row => row.id === id));
@@ -67,6 +77,7 @@ async function verify(browser, base, width, checkLocalFiles) {
     await input.press("Enter");
     await page.getByRole("heading", {name: family.name, exact: true}).waitFor();
     const deepLink = page.url();
+    await checkSkip(page);
     const parent = page.locator(".mt-edge").filter({hasText: "subClassOf"}).getByRole("link", {name: /Layer.*AIO:Layer/});
     await parent.focus();
     await page.keyboard.press("Enter");

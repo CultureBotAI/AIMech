@@ -76,6 +76,33 @@ def check_shared_map_point(page):
     page.wait_for_url((PAGES / data["hrefs"][fedthe]).as_uri())
 
 
+def check_table_filters(page):
+    """The same search must select the same concepts in the figure and its table."""
+    page.goto((PAGES / "map.html").as_uri() + "?id=AIO%3ALayer")
+    page.locator("#map-table summary").click()
+    rows = page.locator("#map-table-body tr")
+    rows.first.wait_for()
+    assert rows.count() == 1
+    assert rows.first.locator("code").inner_text() == "AIO:Layer"
+    assert rows.first.locator("a").get_attribute("href") == "aio/Layer.html"
+    page.locator("#map-search").fill("personalized federated learning")
+    names = rows.locator("a").all_text_contents()
+    assert any(n.startswith("FedRep (") for n in names)
+    assert any(n.startswith("FedTHE (") for n in names)
+    assert page.locator("#map-count").inner_text().startswith(f"{len(names)} / ")
+
+    page.goto((PAGES / "graph.html").as_uri())
+    page.locator("#graph-table summary").click()
+    nodes = page.locator("#graph-node-body tr")
+    edges = page.locator("#graph-edge-body tr")
+    nodes.first.wait_for()
+    graph = json.loads(page.locator("#network-graph-data").text_content())
+    assert nodes.count() == len(graph["nodes"])
+    assert edges.count() == len(graph["edges"])
+    page.locator("#graph-search").fill("absent-test-point-0000")
+    assert nodes.count() == edges.count() == 0
+
+
 def check_phone_layout(page):
     uri = "https://w3id.org/aio/TrainingStrategySubset"
     page.goto((PAGES / "aio/TrainingStrategy.html").as_uri())
@@ -132,6 +159,28 @@ def check_phone_layout(page):
         assert page.evaluate("document.documentElement.scrollWidth") == width
 
 
+def check_heading_words(page):
+    # Count labels should move below a long heading before a word splits.
+    for path, selector, width in (
+        ("curated/Adam.html", ".section-header > span", 390),
+        ("index.html", ".card-count", 390),
+        ("schema.html", ".schema-enum > p:not(.meta)", 390),
+    ):
+        page.set_viewport_size({"width": width, "height": 800})
+        page.goto((PAGES / path).as_uri())
+        labels = page.locator(selector)
+        assert labels.count()
+        assert labels.evaluate_all(r"""els => els.every(el => {
+            const text = el.firstChild;
+            const range = document.createRange();
+            return [...text.data.matchAll(/[A-Za-z]+/g)].every(match => {
+                range.setStart(text, match.index);
+                range.setEnd(text, match.index + match[0].length);
+                return range.getClientRects().length === 1;
+            });
+        })"""), path
+
+
 def check_map_width(page):
     url = (PAGES / "map.html").as_uri() + "?id=AIMech%3ADelayedRejectionAdaptiveMetropolis"
     for width in (320, 390):
@@ -152,7 +201,9 @@ def main():
             page = browser.new_page()
             check_map(page)
             check_shared_map_point(page)
+            check_table_filters(page)
             check_phone_layout(page)
+            check_heading_words(page)
             check_map_width(page)
         finally:
             browser.close()
