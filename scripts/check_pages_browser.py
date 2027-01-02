@@ -58,6 +58,12 @@ def check_phone_layout(page):
         widths[width] = page.evaluate("document.documentElement.scrollWidth")
     assert widths == {320: 320, 390: 390}, widths
 
+    identifier = page.get_by_text("AIMech:AsynchronousSuccessiveHalving", exact=True)
+    for width in (320, 390, 1280):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert identifier.evaluate("el => el.getClientRects().length === 1")
+        assert page.evaluate("document.documentElement.scrollWidth") == width
+
     for path in ("index.html", "curated/DelayedRejectionAdaptiveMetropolis.html"):
         page.goto((PAGES / path).as_uri())
         for width in (320, 390):
