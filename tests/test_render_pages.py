@@ -187,7 +187,9 @@ def test_embedding_map_and_unified_layout():
     assert map_data["model"] == "BAAI/bge-large-en-v1.5"
     assert map_data["method"] == "pacmap"
     assert map_data["n"] == len(map_data["points"])
-    assert map_data["n"] >= 1200
+    plotted = {point[3] for point in map_data["points"]}
+    assert len(plotted) == map_data["n"] >= 1932
+    assert {"AIMech:Sparsegen", "AIMech:Sparsemax"} <= plotted
 
     map_html = (PAGES_DIR / "map.html").read_text(encoding="utf-8")
     assert 'id="corpus-map"' in map_html
