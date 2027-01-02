@@ -110,5 +110,6 @@ To reproduce the deployment check locally from the repository root, run
   touch "$site/.nojekyll"
   uv run --locked python scripts/export_records.py --out "$site/pages/downloads" --commit "$(git rev-parse HEAD)"
   python3 scripts/check_pages_budget.py "$site"
+  jq -es '.[0].records == (.[1] | length) or error("Download and catalogue record counts differ")' "$site/pages/downloads/manifest.json" "$site/pages/index.json"
 )
 ```

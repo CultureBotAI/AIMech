@@ -50,7 +50,10 @@ def load_records(root: Path = REPO_ROOT) -> list[tuple[str, dict[str, Any]]]:
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     records = []
     for origin, directory in RECORD_DIRS:
-        for path in sorted((root / directory).glob("*.yaml")):
+        paths = sorted(path for path in (root / directory).iterdir() if path.name.endswith(".yaml"))
+        if not paths:
+            raise ValueError(f"No YAML records in {directory}")
+        for path in paths:
             with path.open(encoding="utf-8") as handle:
                 doc = yaml.load(handle, Loader=loader)
             if not isinstance(doc, dict) or not doc.get("id"):

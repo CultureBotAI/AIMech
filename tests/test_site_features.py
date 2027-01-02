@@ -14,8 +14,11 @@ import gzip
 import hashlib
 import importlib.util
 import json
+import os
 import posixpath
 import re
+import subprocess
+import sys
 from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
@@ -498,6 +501,40 @@ def test_export_sorts_by_id_not_by_file_order(tmp_path):
     assert [json.loads(line)["id"] for line in lines.splitlines()] == [
         "AIMech:Alpha", "AIMech:Middle", "AIMech:Zeta", "AIO:Beta"]
     assert manifest["counts"] == {"curated": 2, "aio": 2}
+
+
+@pytest.mark.parametrize("source", ["aio", "curated"])
+@pytest.mark.parametrize("fault", ["missing", "empty", "unreadable"])
+def test_export_preserves_download_on_bad_source(tmp_path, source, fault):
+    script = tmp_path / "scripts/export_records.py"
+    script.parent.mkdir()
+    script.write_bytes((ROOT / "scripts/export_records.py").read_bytes())
+    for name in ("aio", "curated"):
+        write_yaml(tmp_path / "data" / name / "record.yaml", {"id": name})
+    output = tmp_path / "downloads"
+    command = [sys.executable, str(script), "--out", str(output)]
+    subprocess.run(command, check=True)
+    previous = {p.name: p.read_bytes() for p in output.iterdir()}
+    folder = tmp_path / "data" / source
+    if fault == "unreadable":
+        folder.chmod(0)
+    else:
+        (folder / "record.yaml").unlink()
+        if fault == "missing":
+            folder.rmdir()
+        else:
+            (folder / "README.md").touch()
+
+    try:
+        if fault == "unreadable" and os.access(folder, os.R_OK):
+            pytest.skip("this account can read mode-000 folders")
+        result = subprocess.run(command, text=True, capture_output=True)
+    finally:
+        if fault == "unreadable":
+            folder.chmod(0o700)
+    assert result.returncode != 0
+    assert f"data/{source}" in result.stderr
+    assert {p.name: p.read_bytes() for p in output.iterdir()} == previous
 
 
 @pytest.mark.parametrize("stamp", ["2026-10-11", "2026-10-11T06:05:37Z"])
