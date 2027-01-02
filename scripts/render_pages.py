@@ -159,7 +159,7 @@ FEATURED_CURATED_SLUGS = [
 # them: new-style and archive-style arXiv IDs, and DOIs. A DOI ends at
 # whitespace, a quote, a backtick, a bracket or an angle bracket; no DOI in the
 # corpus contains one, and stopping there keeps "`DOI:10.x/y`" from becoming a
-# link to "10.x/y`" (the TraitMech autolinker's first defect, TraitMech #2022).
+# link to "10.x/y`" (CultureBotAI/TraitMech#2022).
 ARXIV_ID = r"(?:[0-9]{4}\.[0-9]{4,5}|[a-z][a-z-]*(?:\.[A-Z]{2})?/[0-9]{7})(?:v[0-9]+)?"
 DOI_SUFFIX = r"10\.[0-9]{4,9}/[^\s<>\"'`\\\[\]]+"
 
@@ -253,7 +253,8 @@ def _trim_token(token: str) -> str:
 
     "https://en.wikipedia.org/wiki/Foo_(bar)" keeps its own parentheses, while
     "(https://a.example/x)-(https://b.example/y)" ends the first URL at the ")"
-    that closes the sentence's parenthesis (TraitMech 2033, DUFMech 377).
+    that closes the sentence's parenthesis (CultureBotAI/TraitMech#2033,
+    CultureBotAI/DUFMech#377).
     """
     depth = 0
     for index, char in enumerate(token):
