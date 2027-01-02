@@ -80,6 +80,20 @@ def check_phone_layout(page):
                 return text.getClientRects().length === 1;
             })""")
 
+    # Long layer names, source URLs, equations, paths and revision hashes.
+    for path in (
+        "aio/GlobalAveragePooling3DLayer.html",
+        "curated/TwoStageHardThresholdingWithVotingAndPluralityRuleForInvalidInstruments.html",
+        "curated/FABOLAS.html",
+        "curated/IterativeThresholdSearch.html",
+        "curated/GaussianLossSmoothedMixedModelVariationalInference.html",
+    ):
+        page.goto((PAGES / path).as_uri())
+        for width in (320, 390):
+            page.set_viewport_size({"width": width, "height": 800})
+            actual = page.evaluate("document.documentElement.scrollWidth")
+            assert actual == width, (path, width, actual)
+
     page.goto((PAGES / "curated/DemandExecutionCoPE.html").as_uri())
     note = page.locator(".identity-box")
     for width in (320, 390, 1280):
