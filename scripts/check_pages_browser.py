@@ -80,6 +80,13 @@ def check_phone_layout(page):
                 return text.getClientRects().length === 1;
             })""")
 
+    page.goto((PAGES / "curated/DemandExecutionCoPE.html").as_uri())
+    note = page.locator(".identity-box")
+    for width in (320, 390, 1280):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert note.evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert page.evaluate("document.documentElement.scrollWidth") == width
+
 
 def check_map_width(page):
     url = (PAGES / "map.html").as_uri() + "?id=AIMech%3ADelayedRejectionAdaptiveMetropolis"
