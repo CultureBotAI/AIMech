@@ -754,6 +754,15 @@ def test_landing_notice_counts_come_from_the_records():
         assert "human" not in notice.lower()
 
 
+def test_status_meanings_reject_a_shared_status():
+    schemas = []
+    for key, _, enum in render_pages.SCHEMAS:
+        status = {"text": "DRAFT", "description": key}
+        schemas.append({"title": key, "enums": [{"name": enum, "permissible": [status]}]})
+    with pytest.raises(ValueError, match="DRAFT"):
+        render_pages.status_meanings(schemas)
+
+
 @pytest.fixture(scope="module")
 def meanings():
     return render_pages.status_meanings(

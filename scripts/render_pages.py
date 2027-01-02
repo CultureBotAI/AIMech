@@ -582,6 +582,8 @@ def status_meanings(schemas: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
     for (key, _path, enum_name), schema in zip(SCHEMAS, schemas):
         enum = next(e for e in schema["enums"] if e["name"] == enum_name)
         for value in enum["permissible"]:
+            if value["text"] in meanings:
+                raise ValueError(f"Ambiguous review status across schemas: {value['text']}")
             meanings[value["text"]] = {
                 "description": value["description"],
                 "anchor": f"{key}-enum-{enum_name}",
