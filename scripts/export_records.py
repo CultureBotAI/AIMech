@@ -55,6 +55,10 @@ def load_records(root: Path = REPO_ROOT) -> list[tuple[str, dict[str, Any]]]:
                 doc = yaml.load(handle, Loader=loader)
             if not isinstance(doc, dict) or not doc.get("id"):
                 raise ValueError(f"{path.relative_to(root)}: not a record with an id")
+            try:
+                json.dumps(doc)  # Check while we still have the source filename.
+            except TypeError as exc:
+                raise ValueError(f"{path.relative_to(root)}: {exc}") from exc
             records.append((origin, doc))
     ids = [doc["id"] for _, doc in records]
     if len(set(ids)) != len(ids):

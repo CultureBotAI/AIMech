@@ -500,6 +500,15 @@ def test_export_sorts_by_id_not_by_file_order(tmp_path):
     assert manifest["counts"] == {"curated": 2, "aio": 2}
 
 
+@pytest.mark.parametrize("stamp", ["2026-10-11", "2026-10-11T06:05:37Z"])
+def test_export_names_the_record_with_an_unquoted_date(tmp_path, stamp):
+    write_yaml(tmp_path / "data/curated/a.yaml", {"id": "AIMech:Alpha"})
+    path = tmp_path / "data/curated/b.yaml"
+    path.write_text(f"id: AIMech:Beta\ncuration:\n  created_at: {stamp}\n")
+    with pytest.raises(ValueError, match=r"data/curated/b\.yaml: .*date"):
+        export_records.export(tmp_path / "out", root=tmp_path)
+
+
 def test_export_refuses_duplicate_ids(tmp_path):
     write_yaml(tmp_path / "data/curated/a.yaml", {"id": "AIMech:Same"})
     write_yaml(tmp_path / "data/aio/b.yaml", {"id": "AIMech:Same"})
