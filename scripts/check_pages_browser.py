@@ -46,6 +46,36 @@ def check_map(page):
     assert status.inner_text() == f"{data['n']} concepts shown"
 
 
+def check_shared_map_point(page):
+    # Put two real records at the centre so a later projection cannot move the test target.
+    path = PAGES / "map.html"
+    page.goto(path.as_uri())
+    payload = page.locator("#corpus-map-data").text_content()
+    data = json.loads(payload)
+    pair = [p for p in data["points"] if p[4].startswith(("FedRep (", "FedTHE ("))]
+    assert len(pair) == 2
+    for point in pair:
+        point[:2] = [0.5, 0.5]
+    data["points"] = pair
+    page.set_content(path.read_text(encoding="utf-8").replace(payload, json.dumps(data)))
+
+    canvas = page.locator("#corpus-map")
+    canvas.click()
+    links = page.locator("dialog a")
+    assert links.all_text_contents() == [p[4] for p in pair], page.url
+    assert [link.get_attribute("href") for link in links.all()] == [data["hrefs"][p[3]] for p in pair]
+    page.keyboard.press("Escape")
+    canvas.press("ArrowRight")
+    canvas.press("Enter")
+    assert links.first.is_visible()
+    page.keyboard.press("Escape")
+
+    page.locator("#map-search").fill("FedTHE")
+    canvas.click()
+    fedthe = next(p[3] for p in pair if p[4].startswith("FedTHE ("))
+    page.wait_for_url((PAGES / data["hrefs"][fedthe]).as_uri())
+
+
 def check_phone_layout(page):
     uri = "https://w3id.org/aio/TrainingStrategySubset"
     page.goto((PAGES / "aio/TrainingStrategy.html").as_uri())
@@ -121,6 +151,7 @@ def main():
         try:
             page = browser.new_page()
             check_map(page)
+            check_shared_map_point(page)
             check_phone_layout(page)
             check_map_width(page)
         finally:
