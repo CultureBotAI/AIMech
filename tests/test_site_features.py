@@ -288,3 +288,142 @@ def test_predicate_labels_are_the_schema_definitions():
     assert set(render_pages.PREDICATE_LABELS) == set(values)
     for predicate, label in render_pages.PREDICATE_LABELS.items():
         assert values[predicate]["description"].startswith(label + ";")
+
+
+# ------------------------------------------------------- curation history --
+
+def test_record_pages_list_their_recorded_sessions():
+    history = between(page("curated/BeamStackSearch.html"), 'id="curation-history"', "<!-- Report a problem -->")
+    assert '<time datetime="2026-10-11T06:05:37Z">' in history
+    assert "EDIT" in history and "Removed unsubstantiated beam-stack short alias" in history
+    assert "Codex (<code>ai_agent</code>; GPT-6)" in history
+    hrefs = [href for href, _ in Links(history).anchors]
+    assert f"{REPO}/issues/27" in hrefs
+    assert (f"{REPO}/blob/main/history/records/BeamStackSearch/2026-10-11T060537Z-codex-56dad7.yaml"
+            in hrefs)
+    history = between(page("curated/GridLongShortTermMemory.html"), 'id="curation-history"',
+                      "<!-- Report a problem -->")
+    assert "CREATE" in history and "Add Grid Long Short-Term Memory" in history
+    assert (f"{REPO}/blob/main/research/discovery/20261013T113018Z-grid-long-short-term-memory.json"
+            in [href for href, _ in Links(history).anchors])
+
+
+def test_record_pages_list_their_saved_reviews():
+    history = between(page("curated/Adam.html"), 'id="curation-history"', "<!-- Report a problem -->")
+    reviews = between(history, "Saved Reviews", "</ul>")
+    hrefs = [href for href, _ in Links(reviews).anchors]
+    for review_id in ("20261011T031639Z-optimization-graphs-rl-explanations",
+                      "20261011T034010Z-optimizer-and-symbolic-methods"):
+        assert f"{REPO}/blob/main/reviews/structured/{review_id}/review.md" in hrefs
+    assert reviews.count("independence <code>self_review</code>") == 2
+
+
+def write_yaml(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+def test_sessions_join_records_only_through_their_sidecar_targets(tmp_path, monkeypatch):
+    monkeypatch.setattr(render_pages, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(render_pages, "HISTORY_DIR", tmp_path / "history")
+    session = {"id": "s", "timestamp": "2026-10-11T00:00:00Z",
+               "actors": [{"name": "Codex", "type": "ai_agent", "model": "m", "agent_tool": "Codex"}]}
+    events = [{"type": "EDIT", "outcome": "changed", "summary": "s", "details": "d"}]
+    write_yaml(tmp_path / "history/records/A/1.yaml",
+               {"target": {"kind": "record", "path": "data/curated/A.yaml"}, "session": session, "events": events})
+    write_yaml(tmp_path / "history/reports/r/2.yaml",
+               {"target": {"kind": "report", "path": "research/discovery/r.json"},
+                "session": dict(session, timestamp="2026-10-12T00:00:00Z", id="t"), "events": events})
+    write_yaml(tmp_path / "history/schema/x/3.yaml",
+               {"target": {"kind": "schema", "path": "data/curated/A.yaml"}, "session": session, "events": events})
+    (tmp_path / "research/discovery").mkdir(parents=True)
+    (tmp_path / "research/discovery/r.json").write_text(json.dumps(
+        {"selected_concept": {"id": "AIMech:B"}, "entries": [{"id": "AIMech:A"}, {"id": "AIMech:Gone"}],
+         "already_present": [{"id": "AIMech:C"}]}), encoding="utf-8")
+    found = render_pages.load_curation_sessions(
+        {"data/curated/A.yaml": "AIMech:A", "data/curated/B.yaml": "AIMech:B", "data/curated/C.yaml": "AIMech:C"})
+    assert {key: [s["id"] for s in value] for key, value in found.items()} == {
+        "AIMech:A": ["s", "t"], "AIMech:B": ["t"]}
+    assert found["AIMech:B"][0]["report_path"] == "research/discovery/r.json"
+
+
+# ---------------------------------------------------------- feedback route --
+
+def test_every_record_page_links_a_prefilled_issue_for_that_record():
+    for origin, folder in (("curated", CURATED), ("aio", AIO)):
+        for path in sorted(folder.glob("*.yaml")):
+            record_id = record(path)["id"]
+            html = page(f"{origin}/{path.stem}.html")
+            section = between(html, "<!-- Report a problem -->", "<!-- Cross-Mech Navigation -->")
+            anchors = Links(section).anchors
+            issue = urlsplit(anchors[0][0])
+            assert f"{issue.scheme}://{issue.netloc}{issue.path}" == f"{REPO}/issues/new"
+            query = parse_qs(issue.query)
+            assert query["body"] == [f"{SITE}{origin}/{path.stem}.html"]
+            assert query["title"] == [f"Problem with {record_id}"]
+            edits = [href for href, _ in anchors if "/edit/" in href]
+            if origin == "curated":
+                assert edits == [f"{REPO}/edit/main/data/curated/{path.stem}.yaml"]
+            else:
+                assert edits == []
+
+
+def test_feedback_notes_quote_the_repository_rules():
+    readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+    claude = " ".join((ROOT / "CLAUDE.md").read_text(encoding="utf-8").split())
+    assert render_pages.README_GENERATED_AIO in readme
+    assert render_pages.CLAUDE_CURATED_EDITS in claude
+    assert render_pages.CLAUDE_AIO_CORRECTIONS in claude
+
+
+# ---------------------------------------------------------- curation notice --
+
+def normalized(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_status_notes_are_quoted_from_the_readme_and_schemas():
+    readme = normalized((ROOT / "README.md").read_text(encoding="utf-8"))
+    for sentence in render_pages.README_STATUS_NOTES.values():
+        assert sentence in readme
+    curated = yaml.safe_load((ROOT / "src/aimech/schema/curated_concept.yaml").read_text(encoding="utf-8"))
+    aio = yaml.safe_load((ROOT / "src/aimech/schema/aimech.yaml").read_text(encoding="utf-8"))
+    expected = {
+        "DRAFT": curated["enums"]["CuratedReviewStatus"]["permissible_values"]["DRAFT"]["description"],
+        "NOT_REVIEWED": aio["enums"]["ReviewStatus"]["permissible_values"]["NOT_REVIEWED"]["description"],
+    }
+    notice = between(page("index.html"), 'id="curation-notice"', '<div class="section-header">')
+    for status, description in expected.items():
+        assert f"<code>{status}</code>: “{description}”" in notice
+        sentence = render_pages.README_STATUS_NOTES[status]
+        assert str(render_pages.inline_code(sentence)) in notice
+
+
+def test_landing_notice_counts_come_from_the_records():
+    docs = [record(p) for p in CURATED.glob("*.yaml")]
+    notice = normalized(between(page("index.html"), 'id="curation-notice"', '<div class="section-header">'))
+    for method, count in Counter(d["curation"]["method"] for d in docs).items():
+        assert f"<code>{method}</code> on {count} of {len(docs)}" in notice
+    for curator, count in Counter(d["curation"]["curator"] for d in docs).items():
+        assert f"{curator} ({count})" in notice
+    if all(d["curation"]["method"] != "human" for d in docs):
+        assert "human" not in notice.lower()
+
+
+@pytest.fixture(scope="module")
+def meanings():
+    return render_pages.status_meanings(
+        [render_pages.schema_reference(key, path) for key, path, _ in render_pages.SCHEMAS])
+
+
+@pytest.mark.parametrize("relative", ["curated/Adam.html", "aio/AutoEncoderNetwork.html"])
+def test_record_pages_explain_their_status_beside_it(relative, meanings):
+    html = page(relative)
+    folder = CURATED if relative.startswith("curated") else AIO
+    status = record(folder / (Path(relative).stem + ".yaml"))["review_status"]
+    header = between(html, '<div class="detail-title-row">', '<div class="detail-desc">')
+    disclosure = between(header, '<details class="status-meaning">', "</details>")
+    meaning = meanings[status]
+    assert f"<summary>What <code>{status}</code> means</summary>" in disclosure
+    assert f"“{meaning['description']}”" in disclosure
+    assert f"schema.html#{meaning['anchor']}" in disclosure

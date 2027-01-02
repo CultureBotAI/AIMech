@@ -18,7 +18,7 @@ import re
 import shutil
 import sys
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -369,6 +369,131 @@ def load_all_records() -> tuple[list[tuple[Path, dict[str, Any]]], list[tuple[Pa
     return aio_records, curated_records
 
 
+def _load_mapping(path: Path) -> dict[str, Any]:
+    """Parse a history sidecar or saved review, with libyaml when PyYAML has it.
+
+    Used only for the ~2,200 files under history/ and reviews/structured/: the C
+    loader returns the same documents as SafeLoader for them and keeps the render
+    from spending a further minute in the pure-Python parser. A file that is not
+    a mapping stops the render rather than silently dropping its events.
+    """
+    with path.open(encoding="utf-8") as handle:
+        doc = yaml.load(handle, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path.relative_to(REPO_ROOT)}: expected a mapping")
+    return doc
+
+
+def _report_record_ids(path: Path) -> list[str]:
+    """The record IDs a discovery report says it covers: selected_concept and entries[].
+
+    A session naming a report that is missing or unreadable stops the render: its
+    records would otherwise lose that history without any sign.
+    """
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(report, dict):
+        raise ValueError(f"{path.relative_to(REPO_ROOT)}: expected a JSON object")
+    found = []
+    selected = report.get("selected_concept")
+    if isinstance(selected, dict) and isinstance(selected.get("id"), str):
+        found.append(selected["id"])
+    for entry in report.get("entries") or []:
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+            found.append(entry["id"])
+    return list(dict.fromkeys(found))
+
+
+def load_curation_sessions(id_by_path: dict[str, str]) -> dict[str, list[dict[str, Any]]]:
+    """Recorded curation sessions per record, from the append-only history/ sidecars.
+
+    A record sidecar (history/records/) names the record's YAML as its target. A
+    report sidecar (history/reports/) names the discovery report it wrote, and the
+    report lists the records it covers in selected_concept or entries[]. Those two
+    joins are the only ones made; a session is shown as recorded, with its own
+    timestamp, which can differ from the record's curation timestamps.
+    """
+    known = set(id_by_path.values())
+    report_ids: dict[str, list[str]] = {}
+    sessions: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for path in sorted(HISTORY_DIR.glob("*/*/*.yaml")):
+        doc = _load_mapping(path)
+        target = doc.get("target") or {}
+        session = doc.get("session") or {}
+        target_path = str(target.get("path") or "")
+        report = None
+        if target.get("kind") == "record":
+            ids = [id_by_path[target_path]] if target_path in id_by_path else []
+        elif target.get("kind") == "report" and target_path.endswith(".json"):
+            if target_path not in report_ids:
+                report_ids[target_path] = _report_record_ids(REPO_ROOT / target_path)
+            ids = [i for i in report_ids[target_path] if i in known]
+            report = target_path
+        else:
+            ids = []
+        if not ids:
+            continue
+        links = doc.get("links") or {}
+        view = {
+            "id": str(session.get("id") or ""),
+            "timestamp": str(session.get("timestamp") or ""),
+            "actors": [
+                {key: str(actor.get(key) or "") for key in ("name", "type", "model", "agent_tool")}
+                for actor in session.get("actors") or []
+                if isinstance(actor, dict)
+            ],
+            "events": [
+                {key: event.get(key) for key in ("type", "outcome", "summary", "details")}
+                for event in doc.get("events") or []
+                if isinstance(event, dict)
+            ],
+            "links": [
+                str(url) for key in ("issues", "prs", "urls") for url in links.get(key) or []
+            ],
+            "source_url": GITHUB_BLOB + path.relative_to(REPO_ROOT).as_posix(),
+            "report_path": report,
+            "report_url": GITHUB_BLOB + report if report else None,
+        }
+        for record_id in ids:
+            sessions[record_id].append(view)
+    for items in sessions.values():
+        items.sort(key=lambda s: (s["timestamp"], s["id"]))
+    return sessions
+
+
+def load_saved_reviews(known_ids: set[str]) -> dict[str, list[dict[str, Any]]]:
+    """Saved structured reviews per record, joined on each review's targets[].target_id."""
+    reviews: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for path in sorted(REVIEWS_DIR.glob("*/review.yaml")):
+        doc = _load_mapping(path)
+        targets = [
+            t.get("target_id") for t in doc.get("targets") or []
+            if isinstance(t, dict) and isinstance(t.get("target_id"), str)
+        ]
+        reviewer = doc.get("reviewer") or {}
+        markdown = path.with_name("review.md")
+        view = {
+            "id": str(doc.get("review_id") or path.parent.name),
+            "finished_at": str(doc.get("finished_at") or ""),
+            "reviewer": str(reviewer.get("identity") or ""),
+            "reviewer_kind": str(reviewer.get("kind") or ""),
+            "model": str(reviewer.get("model") or ""),
+            "independence": str(reviewer.get("independence") or ""),
+            "verdict": str(doc.get("verdict") or ""),
+            "completion": str(doc.get("completion") or ""),
+            "summary": doc.get("summary") or "",
+            "target_count": len(targets),
+            "url": GITHUB_BLOB + path.relative_to(REPO_ROOT).as_posix(),
+            "md_url": (GITHUB_BLOB + markdown.relative_to(REPO_ROOT).as_posix()
+                       if markdown.is_file() else None),
+        }
+        for record_id in dict.fromkeys(targets):
+            if record_id in known_ids:
+                reviews[record_id].append(view)
+    for items in reviews.values():
+        items.sort(key=lambda r: (r["finished_at"], r["id"]))
+    return reviews
+
+
 def schema_reference(key: str, schema_path: Path) -> dict[str, Any]:
     """Readable documentation of one record schema, read from the schema itself.
 
@@ -456,6 +581,29 @@ def status_meanings(schemas: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
     return meanings
 
 
+def curation_notice(curated: list[dict[str, Any]],
+                    reviews: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    """Counts behind the landing page's statement of how curated records are produced."""
+    distinct = {r["id"]: r for c in curated for r in reviews.get(c["id"], [])}
+    return {
+        "methods": sorted(Counter(str(c["curation"].get("method") or "") for c in curated).items()),
+        "curators": Counter(str(c["curation"].get("curator") or "") for c in curated).most_common(),
+        "review_count": len(distinct),
+        "reviewer_kinds": sorted(Counter(r["reviewer_kind"] for r in distinct.values()).items()),
+        "independence": sorted(Counter(r["independence"] for r in distinct.values()).items()),
+    }
+
+
+def feedback_urls(record_id: str, page: str, source_path: str) -> dict[str, str]:
+    """A prefilled GitHub issue naming the record and its page, and the YAML edit route."""
+    query = urlencode({"title": f"Problem with {record_id}", "body": SITE_URL + page},
+                      quote_via=quote)
+    return {
+        "issue_url": f"{GITHUB_REPO}/issues/new?{query}",
+        "edit_url": f"{GITHUB_REPO}/edit/main/{source_path}",
+    }
+
+
 def render(out_dir: Path) -> None:
     env = Environment(
         loader=FileSystemLoader(str(TEMPLATES_DIR)),
@@ -486,6 +634,11 @@ def render(out_dir: Path) -> None:
     env.globals["readme_generated_aio"] = README_GENERATED_AIO
     env.globals["claude_curated_edits"] = CLAUDE_CURATED_EDITS
     env.globals["claude_aio_corrections"] = CLAUDE_AIO_CORRECTIONS
+    id_by_path = {
+        p.relative_to(REPO_ROOT).as_posix(): doc["id"] for p, doc in curated_raw + aio_raw
+    }
+    sessions_by_id = load_curation_sessions(id_by_path)
+    reviews_by_id = load_saved_reviews(set(page_by_id))
     schemas = [schema_reference(key, path) for key, path, _enum in SCHEMAS]
     env.globals["status_meanings"] = status_meanings(schemas)
     predicate_meanings = {
@@ -617,6 +770,9 @@ def render(out_dir: Path) -> None:
             "aio_no_match": enriched_no_match,
             "review_status": doc.get("review_status", "DRAFT"),
             "curation": doc.get("curation") or {},
+            "sessions": sessions_by_id.get(doc["id"], []),
+            "reviews": reviews_by_id.get(doc["id"], []),
+            **feedback_urls(doc["id"], f"curated/{slug}.html", p.relative_to(REPO_ROOT).as_posix()),
             "page": f"curated/{slug}.html",
             "search_text": search_text,
             "source_path": str(p.relative_to(REPO_ROOT)),
@@ -708,6 +864,9 @@ def render(out_dir: Path) -> None:
             "provenance": doc.get("provenance") or {},
             "review_status": doc.get("review_status", "NOT_REVIEWED"),
             "mapped_curated": mapped_curated,
+            "sessions": sessions_by_id.get(doc["id"], []),
+            "reviews": reviews_by_id.get(doc["id"], []),
+            **feedback_urls(doc["id"], f"aio/{slug}.html", p.relative_to(REPO_ROOT).as_posix()),
             "claims_count": 0,
             "sources_count": len(definition_sources),
             "page": f"aio/{slug}.html",
@@ -958,6 +1117,7 @@ def render(out_dir: Path) -> None:
         kinds_meta=kinds_meta,
         branches_meta=branches_meta,
         featured=featured,
+        notice=curation_notice(curated_items, reviews_by_id),
     )
     (out_dir / "index.html").write_text(index_html, encoding="utf-8")
 
