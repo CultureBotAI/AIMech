@@ -1121,6 +1121,14 @@ def render(out_dir: Path) -> None:
     )
     (out_dir / "index.html").write_text(index_html, encoding="utf-8")
 
+    # Render schema.html: readable documentation generated from the LinkML schemas
+    schema_html = env.get_template("schema.html").render(
+        root="",
+        schemas=schemas,
+        governs={"curated": (curated_count, "data/curated"), "aio": (aio_count, "data/aio")},
+    )
+    (out_dir / "schema.html").write_text(schema_html, encoding="utf-8")
+
     # Render browse.html
     browse_html = env.get_template("browse.html").render(
         root="",

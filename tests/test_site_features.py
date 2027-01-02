@@ -347,6 +347,68 @@ def test_sessions_join_records_only_through_their_sidecar_targets(tmp_path, monk
     assert found["AIMech:B"][0]["report_path"] == "research/discovery/r.json"
 
 
+# ------------------------------------------------------------ schema docs --
+
+def test_schema_page_documents_every_class_slot_and_enum():
+    from linkml_runtime.utils.schemaview import SchemaView
+
+    html = page("schema.html")
+    for key, path, _status in render_pages.SCHEMAS:
+        view = SchemaView(str(path))
+        for name in view.all_classes():
+            block = between(html, f'id="{key}-class-{name}"', '<div class="callout schema-')
+            for slot in view.class_induced_slots(name):
+                assert f"<code>{slot.name}</code>" in block, (key, name, slot.name)
+        for name, enum in view.all_enums().items():
+            block = between(html, f'id="{key}-enum-{name}"', "</dl>")
+            for value in enum.permissible_values or {}:
+                assert f"<code>{escape(value)}</code>" in block, (key, name, value)
+
+
+SAMPLE_PAGES = ["index.html", "browse.html", "kinds/architecture.html", "branches/Bias.html",
+                "curated/Adam.html", "aio/AutoEncoderNetwork.html", "map.html", "graph.html",
+                "schema.html", "404.html", "concept-tree.html"]
+
+
+def root_of(relative: str) -> str:
+    if relative == "404.html":
+        return render_pages.NOT_FOUND_ROOT
+    return "../" * relative.count("/")
+
+
+@pytest.mark.parametrize("relative", SAMPLE_PAGES)
+def test_every_page_type_links_the_schema_reference(relative):
+    nav = between(page(relative), "<nav>", "</nav>")
+    assert (root_of(relative) + "schema.html", "Schema") in Links(nav).anchors
+    footer = between(page(relative), "<footer>", "</footer>")
+    assert (root_of(relative) + "schema.html", "LinkML schema") in Links(footer).anchors
+
+
+# ----------------------------------------------------------------- licence --
+
+LICENCE_TEXT = (
+    "Code: BSD-3-Clause. AIO source data and derived records in data/aio: CC BY 4.0, attributed "
+    "to the Artificial Intelligence Ontology authors. The repository states no licence for the "
+    "curated concepts in data/curated. Third-party source material keeps its own terms."
+)
+
+
+def test_the_licence_files_say_what_the_footer_says():
+    assert (ROOT / "LICENSE").read_text(encoding="utf-8").startswith("BSD 3-Clause License")
+    data = " ".join((ROOT / "LICENSE-DATA").read_text(encoding="utf-8").split())
+    assert data.startswith("AIO source data and derived records in data/aio are licensed CC-BY-4.0.")
+    assert "Artificial Intelligence Ontology authors" in data
+    assert "curated" not in data
+
+
+@pytest.mark.parametrize("relative", SAMPLE_PAGES)
+def test_every_page_type_states_the_licences_exactly(relative):
+    footer = between(page(relative), '<p class="fam license">', "</p>")
+    assert " ".join(re.sub(r"<[^>]+>", "", footer).split()) == LICENCE_TEXT
+    assert Links(footer).anchors == [(f"{REPO}/blob/main/LICENSE", "BSD-3-Clause"),
+                                     (f"{REPO}/blob/main/LICENSE-DATA", "CC BY 4.0")]
+
+
 # ---------------------------------------------------------- feedback route --
 
 def test_every_record_page_links_a_prefilled_issue_for_that_record():
