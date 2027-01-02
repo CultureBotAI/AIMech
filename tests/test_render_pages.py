@@ -245,7 +245,7 @@ def test_curated_map_links_use_snapshot_ids(tmp_path, monkeypatch):
 
     # Deliberately put the absent record's name on the other record's point.
     records = [
-        (tmp_path / name, yaml.safe_load((CURATED_DIR / name).read_text(encoding="utf-8")))
+        (CURATED_DIR / name, yaml.safe_load((CURATED_DIR / name).read_text(encoding="utf-8")))
         for name in ("Adam.yaml", "Sparsegen.yaml")
     ]
     included, absent = (record for _, record in records)
@@ -255,11 +255,12 @@ def test_curated_map_links_use_snapshot_ids(tmp_path, monkeypatch):
         "model": "example", "n": 1, "classes": ["curated:algorithm"],
         "points": [[0, 0, 0, included["id"], absent["name"]]],
     }), encoding="utf-8")
-    monkeypatch.setattr(render_pages, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(render_pages, "CORPUS_MAP", snapshot)
     monkeypatch.setattr(render_pages, "load_all_records", lambda: ([], records))
     site = tmp_path / "site"
     render_pages.render(site)
     assert (site / "corpus_map.json").read_bytes() == snapshot.read_bytes()
+    assert "no saved fingerprint" in (site / "map.html").read_text(encoding="utf-8")
     outside = (site / "curated/Sparsegen.html").read_text(encoding="utf-8")
     assert "map.html?" not in outside
     assert "Absent from this map snapshot" in outside

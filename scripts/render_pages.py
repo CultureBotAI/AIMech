@@ -30,6 +30,11 @@ from markupsafe import Markup, escape
 from aimech.claw_facets.facets import STATES, Facets, verify
 from aimech.content_facets import PROFILE, record_vector
 
+if __name__ == "__main__":
+    from embed_records import build_document, corpus_fingerprint
+else:
+    from scripts.embed_records import build_document, corpus_fingerprint
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES_DIR = REPO_ROOT / "src" / "aimech" / "templates"
 FACET_ASSETS = REPO_ROOT / "src" / "aimech" / "claw_facets"
@@ -585,36 +590,23 @@ def status_meanings(schemas: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
     return meanings
 
 
-def map_coverage(points: list[list[Any]], records: list[dict[str, Any]]) -> dict[str, Any]:
-    """How many of the listed records the text map plots, and why any are missing.
-
-    The map is drawn from data/embeddings/corpus_map.json, which is regenerated
-    separately from the records, so it can lag them. The reason given is derived
-    from the records: when every missing record is a curated concept created
-    after the newest plotted one, the map predates them.
-    """
+def map_coverage(snapshot: dict[str, Any], records: list[dict[str, Any]],
+                 current_fingerprint: str) -> dict[str, Any]:
+    """Compare identities and document text separately. Neither establishes a date."""
+    saved = snapshot.get("corpus_fingerprint")
+    points = snapshot["points"]
     by_id = {r["id"]: r for r in records}
     plotted = {p[3] for p in points if p[3] in by_id}
     missing = [r for r in records if r["id"] not in plotted]
-
-    def created(record: dict[str, Any]) -> str:
-        return str((record.get("curation") or {}).get("created_at") or "")
-
-    newest = max((created(by_id[i]) for i in plotted if by_id[i]["origin"] == "curated"), default="")
-    missing_curated = [r for r in missing if r["origin"] == "curated"]
-    created_missing = sorted(created(r) for r in missing_curated if created(r))
+    curated = sum(r["origin"] == "curated" for r in missing)
     return {
         "total": len(records),
         "plotted": len(plotted),
         "missing": len(missing),
-        "missing_curated": len(missing_curated),
-        "missing_aio": len(missing) - len(missing_curated),
+        "missing_curated": curated,
+        "missing_aio": len(missing) - curated,
         "stale": sum(1 for p in points if p[3] not in by_id),
-        "first_missing": created_missing[0][:10] if created_missing else "",
-        "last_missing": created_missing[-1][:10] if created_missing else "",
-        "newest_plotted": newest[:10],
-        "predates_missing": bool(missing) and len(created_missing) == len(missing)
-        and bool(newest) and created_missing[0] > newest,
+        "matches": saved == current_fingerprint if saved else None,
     }
 
 
@@ -1207,11 +1199,14 @@ def render(out_dir: Path) -> None:
     # Render map.html and copy corpus_map.json if corpus_map.json exists
     if map_data is not None:
         shutil.copy(CORPUS_MAP, out_dir / "corpus_map.json")
+        # Same filename order as embed_records.load_corpus, curated before AIO.
+        names = {d["id"]: d.get("name") or d["id"] for _, d in aio_raw}
+        docs = [build_document(d, names) for _, d in curated_raw + aio_raw]
         map_data["hrefs"] = {r["id"]: r["page"] for r in all_records}
         map_html = env.get_template("map.html").render(
             root="",
             map_data=map_data,
-            coverage=map_coverage(map_data["points"], all_records),
+            coverage=map_coverage(map_data, all_records, corpus_fingerprint(docs)),
             map_data_json=json.dumps(map_data, separators=(",", ":")).replace("</", "<\\/"),
         )
         (out_dir / "map.html").write_text(map_html, encoding="utf-8")

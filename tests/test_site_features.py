@@ -604,27 +604,30 @@ def test_map_page_says_how_many_records_it_plots_and_why():
     records = {record(p)["id"]: record(p) for p in [*CURATED.glob("*.yaml"), *AIO.glob("*.yaml")]}
     missing = [r for i, r in records.items() if i not in plotted]
     coverage = " ".join(re.sub(r"<[^>]+>", "", between(page("map.html"), 'id="map-coverage"', "</div>")).split())
-    assert f"plots {len(plotted & set(records))} of the {len(records)} concepts" in coverage
+    if not missing:
+        assert f"plots all {len(records)} concepts" in coverage
+    else:
+        assert f"plots {len(plotted & set(records))} of the {len(records)} concepts" in coverage
     if missing:
         assert f"The other {len(missing)}" in coverage
         assert "data/embeddings/corpus_map.json" in coverage
-    created = sorted(r["curation"]["created_at"][:10] for r in missing if "curation" in r)
-    if missing and len(created) == len(missing):
-        assert f"created from {created[0]} to {created[-1]}" in coverage
+    assert "embeddings predate" not in coverage
 
 
-def test_map_coverage_reason_is_derived_from_the_records():
-    def rec(i, origin, created=None):
-        return {"id": i, "origin": origin, "curation": {"created_at": created} if created else {}}
-    points = [[0, 0, 0, "AIMech:A", "A"], [0, 0, 0, "AIO:X", "X"], [0, 0, 0, "AIMech:Old", "Old"]]
-    later = render_pages.map_coverage(points, [rec("AIMech:A", "curated", "2026-10-16T00:00:00Z"),
-                                               rec("AIO:X", "aio"),
-                                               rec("AIMech:B", "curated", "2026-10-18T00:00:00Z")])
-    assert (later["plotted"], later["missing"], later["stale"], later["predates_missing"]) == (2, 1, 1, True)
-    older = render_pages.map_coverage(points, [rec("AIMech:A", "curated", "2026-10-16T00:00:00Z"),
-                                               rec("AIMech:B", "curated", "2026-10-01T00:00:00Z"),
-                                               rec("AIO:Y", "aio")])
-    assert older["predates_missing"] is False and older["missing_aio"] == 1
+def test_map_coverage_uses_the_recorded_fingerprint():
+    records = [
+        {"id": "AIMech:A", "origin": "curated", "curation": {"created_at": "2020-01-01"}},
+        {"id": "AIMech:B", "origin": "curated", "curation": {"created_at": "2025-01-01"}},
+        {"id": "AIO:C", "origin": "aio"},
+    ]
+    points = [[0, 0, 0, "AIMech:A"], [0, 0, 1, "AIO:old"]]
+    snapshot = {"points": points, "corpus_fingerprint": "same"}
+    for expected, state in [("same", True), ("different", False)]:
+        coverage = render_pages.map_coverage(snapshot, records, expected)
+        assert coverage["matches"] is state
+        assert coverage["missing_curated"] == coverage["missing_aio"] == 1
+        assert coverage["stale"] == 1
+    assert render_pages.map_coverage({"points": points}, records, "x")["matches"] is None
 
 
 def test_record_pages_link_the_map_only_when_they_are_plotted():
