@@ -150,7 +150,8 @@ may use an actual report target listing every written record.
 The `curation` block's `curator`, `model` and `agent_tool` describe the
 original curator. A later edit, by anyone, does not replace them: it sets
 `curation.updated_at` to its own write time and records its own actor in that
-edit's history sidecar.
+edit's history sidecar. Validation allows up to ten minutes between
+`updated_at` and a later record history session with a `changed` outcome.
 
 If AIO later accepts the concept, assess identity and the source migration before
 retiring the local representation. Preserve its stable-ID history and explicit
