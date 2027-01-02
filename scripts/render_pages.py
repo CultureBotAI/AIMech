@@ -633,7 +633,7 @@ def feedback_urls(record_id: str, page: str, source_path: str) -> dict[str, str]
     }
 
 
-def render(out_dir: Path) -> None:
+def template_environment() -> Environment:
     env = Environment(
         loader=FileSystemLoader(str(TEMPLATES_DIR)),
         autoescape=select_autoescape(["html"]),
@@ -650,6 +650,11 @@ def render(out_dir: Path) -> None:
     env.filters["inline_code"] = inline_code
     env.filters["link_label"] = link_label
 
+    return env
+
+
+def render(out_dir: Path) -> None:
+    env = template_environment()
     aio_raw, curated_raw = load_all_records()
 
     aio_by_id = {doc["id"]: (p, doc) for p, doc in aio_raw}
