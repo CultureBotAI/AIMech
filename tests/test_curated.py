@@ -311,3 +311,12 @@ def test_original_curator_survives_review_edits(slug):
     assert (curation["curator"], curation["model"], curation["agent_tool"]) == (
         "Codex", "GPT-6", "Codex",
     )
+
+
+def test_sparsegen_identifies_the_separate_sparsemax_special_case():
+    family = read_record(ROOT / "data/curated/Sparsegen.yaml")
+    special_case = read_record(ROOT / "data/curated/Sparsemax.yaml")
+    assert family["id"] in special_case["identity_notes"]
+    notes = family["identity_notes"]
+    assert special_case["id"] in notes
+    assert "g(z)=z" in notes and "lambda=0" in notes
