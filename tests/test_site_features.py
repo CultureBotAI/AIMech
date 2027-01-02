@@ -142,6 +142,15 @@ def test_autolink_ends_a_token_at_a_parenthesis_it_never_opened(text, anchors):
     assert re.sub(r"<[^>]+>", "", html) == str(escape(text))
 
 
+def test_brackets_end_both_url_and_doi_tokens():
+    for token, target in (("https://x.example/a", "https://x.example/a"),
+                          ("10.1234/a", "https://doi.org/10.1234/a")):
+        text = token + "[b]"
+        linked = autolink(text)
+        assert Links(linked).anchors == [(target, token)]
+        assert linked.endswith("</a>[b]")
+
+
 def test_autolink_ends_tokens_at_markdown_syntax():
     html = autolink("[10.1038/nature14539](https://doi.org/10.1038/nature14539) and `arXiv:1012.0621v3`")
     hrefs = [href for href, _ in Links(html).anchors]

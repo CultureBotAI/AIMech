@@ -229,7 +229,7 @@ def _own_id(context: Any) -> str | None:
 # matches first, so a DOI or arXiv ID inside it stays part of that URL. AIMech:
 # and AIO: CURIEs link only when they name a record of this site.
 AUTOLINK_TOKEN = re.compile(
-    r"(?P<url>\b(?i:https?)://[^\s<>\"'`\\\]]+)"
+    r"(?P<url>\b(?i:https?)://[^\s<>\"'`\\\[\]]+)"
     rf"|(?P<doi>(?:\b(?i:doi):\s?)?(?<![\w./]){DOI_SUFFIX})"
     rf"|(?P<arxiv>\b(?i:arxiv)(?::\s?|\s)?(?P<arxiv_id>{ARXIV_ID})(?!\w))"
     r"|(?P<pmid>\b(?i:pmid):?\s?(?P<pmid_number>[0-9]{1,9})\b)"
