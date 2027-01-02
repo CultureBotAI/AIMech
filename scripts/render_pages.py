@@ -14,15 +14,18 @@ import filecmp
 import hashlib
 import json
 import math
+import re
 import shutil
 import sys
 import tempfile
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, urlencode
 
 import yaml
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, FileSystemLoader, pass_context, select_autoescape
+from markupsafe import Markup, escape
 
 from aimech.claw_facets.facets import STATES, Facets, verify
 from aimech.content_facets import PROFILE, record_vector
@@ -33,6 +36,43 @@ FACET_ASSETS = REPO_ROOT / "src" / "aimech" / "claw_facets"
 AIO_DIR = REPO_ROOT / "data" / "aio"
 CURATED_DIR = REPO_ROOT / "data" / "curated"
 PAGES_DIR = REPO_ROOT / "pages"
+SCHEMA_DIR = REPO_ROOT / "src" / "aimech" / "schema"
+HISTORY_DIR = REPO_ROOT / "history"
+REVIEWS_DIR = REPO_ROOT / "reviews" / "structured"
+
+
+GITHUB_REPO = "https://github.com/CultureBotAI/AIMech"
+GITHUB_BLOB = GITHUB_REPO + "/blob/main/"
+SITE_URL = "https://culturebotai.github.io/AIMech/pages/"
+# GitHub Pages answers a missing address at any depth with the artifact root's
+# 404.html, served at the address the reader asked for, so relative links in it
+# would resolve against that missing path. .github/workflows/pages.yaml copies
+# pages/404.html to the artifact root; its links are site-root-absolute.
+NOT_FOUND_ROOT = "/AIMech/pages/"
+# The two record schemas, documented on schema.html. Anchors there are
+# "<key>-class-<Name>" and "<key>-enum-<Name>".
+SCHEMAS = (
+    ("curated", SCHEMA_DIR / "curated_concept.yaml", "CuratedReviewStatus"),
+    ("aio", SCHEMA_DIR / "aimech.yaml", "ReviewStatus"),
+)
+
+# How records are produced, quoted from README.md rather than paraphrased, so a
+# page cannot claim more about curation or review than the repository does.
+# tests/test_site_features.py checks that each sentence still appears there.
+README_STATUS_NOTES = {
+    "NOT_REVIEWED": (
+        "Every generated record is `NOT_REVIEWED`. This is a deterministic import of "
+        "terminology, not an independent scientific review."
+    ),
+    "DRAFT": "These maintained records remain `DRAFT`; scientific reviews are saved separately.",
+}
+README_GENERATED_AIO = "Generated per-concept records; do not hand-edit"
+CLAUDE_CURATED_EDITS = "Curated changes require an append-only history sidecar using `just new-history`"
+CLAUDE_AIO_CORRECTIONS = "Fix the importer or propose an upstream ontology correction"
+
+# Readable labels for AIO relationship predicates. Each must be the opening
+# phrase of its RelationshipPredicate description in aimech.yaml (tested).
+PREDICATE_LABELS = {"BFO:0000051": "has part"}
 
 KIND_LABELS = {
     "algorithm": "Algorithms",
@@ -106,24 +146,204 @@ FEATURED_CURATED_SLUGS = [
 ]
 
 
-def curie_url(curie: str) -> str | None:
+# Bibliographic identifiers as the curated text and persistent_id values spell
+# them: new-style and archive-style arXiv IDs, and DOIs. A DOI ends at
+# whitespace, a quote, a backtick, a bracket or an angle bracket; no DOI in the
+# corpus contains one, and stopping there keeps "`DOI:10.x/y`" from becoming a
+# link to "10.x/y`" (the TraitMech autolinker's first defect, TraitMech #2022).
+ARXIV_ID = r"(?:[0-9]{4}\.[0-9]{4,5}|[a-z][a-z-]*(?:\.[A-Z]{2})?/[0-9]{7})(?:v[0-9]+)?"
+DOI_SUFFIX = r"10\.[0-9]{4,9}/[^\s<>\"'`\\\[\]]+"
+
+PREFIX_URL = {
+    "AIO": "https://w3id.org/aio/{local}",
+    "BFO": "http://purl.obolibrary.org/obo/BFO_{local}",
+    "owl": "http://www.w3.org/2002/07/owl#{local}",
+}
+# AIMech: is a local namespace whose HTTP resolution is not claimed
+# (docs/curated-concepts.md), so an AIMech: CURIE links only to its record page.
+LOCAL_PREFIX = "AIMech"
+CURIE_SHAPE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*:[^\s<>\"'`\\]+")
+
+
+def reference_url(value: object) -> str | None:
+    """Resolve a bibliographic reference -- URL, DOI, arXiv ID or PMID -- or None.
+
+    Prefixes are matched without regard to case, as persistent_id values write
+    both ``doi:`` and ``DOI:``, ``arXiv:`` and ``arxiv:``. Anything else, such as
+    a technical-report number or a repository@commit pin, is not a reference this
+    site can resolve and stays text.
+    """
+    if not isinstance(value, str):
+        return None
+    ref = value.strip()
+    if re.fullmatch(r"(?i:https?)://[^\s<>\"]+", ref):
+        return ref
+    prefix, sep, local = ref.partition(":")
+    scheme = prefix.lower() if sep else ""
+    local = local.strip()
+    if scheme == "arxiv" and re.fullmatch(ARXIV_ID, local):
+        return f"https://arxiv.org/abs/{local}"
+    if scheme == "pmid" and re.fullmatch(r"[0-9]{1,9}", local):
+        return f"https://pubmed.ncbi.nlm.nih.gov/{local}/"
+    doi = local if scheme == "doi" else ref
+    if re.fullmatch(DOI_SUFFIX, doi):
+        return "https://doi.org/" + quote(doi, safe="/:;()._-")
+    return None
+
+
+def curie_url(curie: object) -> str | None:
+    """Resolve a displayed CURIE to a public page about the term.
+
+    References resolve as references; known prefixes use PREFIX_URL; any other
+    well-formed CURIE falls back to bioregistry.io, which resolves or explains
+    every registered prefix. The local AIMech: namespace never resolves here.
+    """
     if not isinstance(curie, str):
         return None
-    if curie.startswith("http://") or curie.startswith("https://"):
-        return curie
-    if curie.startswith("arXiv:"):
-        arxiv_id = curie.split(":", 1)[1]
-        return f"https://arxiv.org/abs/{arxiv_id}"
-    if curie.startswith("DOI:"):
-        doi = curie.split(":", 1)[1]
-        return f"https://doi.org/{doi}"
-    if curie.startswith("PMID:"):
-        pmid = curie.split(":", 1)[1]
-        return f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
-    if curie.startswith("AIO:"):
-        local = curie.split(":", 1)[1]
-        return f"https://w3id.org/aio/{local}"
-    return None
+    value = curie.strip()
+    ref = reference_url(value)
+    if ref:
+        return ref
+    if not CURIE_SHAPE.fullmatch(value):
+        return None
+    prefix, local = value.split(":", 1)
+    template = PREFIX_URL.get(prefix)
+    if template:
+        return template.format(local=local)
+    if prefix == LOCAL_PREFIX:
+        return None
+    return "https://bioregistry.io/" + quote(value, safe=":/")
+
+
+def _own_id(context: Any) -> str | None:
+    record = context.get("c")
+    return record.get("id") if isinstance(record, dict) else None
+
+
+# Reference tokens inside record prose. Matching runs on the raw string and every
+# piece is escaped on the way out, so record text can never become markup. A URL
+# matches first, so a DOI or arXiv ID inside it stays part of that URL. AIMech:
+# and AIO: CURIEs link only when they name a record of this site.
+AUTOLINK_TOKEN = re.compile(
+    r"(?P<url>\b(?i:https?)://[^\s<>\"'`\\\]]+)"
+    rf"|(?P<doi>(?:\b(?i:doi):\s?)?(?<![\w./]){DOI_SUFFIX})"
+    rf"|(?P<arxiv>\b(?i:arxiv)(?::\s?|\s)?(?P<arxiv_id>{ARXIV_ID})(?!\w))"
+    r"|(?P<pmid>\b(?i:pmid):?\s?(?P<pmid_number>[0-9]{1,9})\b)"
+    r"|(?P<curie>\b(?:AIMech:[A-Za-z][A-Za-z0-9]*|AIO:[A-Za-z0-9]+)(?![\w-]))"
+)
+TOKEN_KINDS = ("url", "doi", "arxiv", "pmid", "curie")
+CLOSING = {")": "(", "]": "[", "}": "{"}
+# Sentence punctuation, plus the emphasis and code marks that close a token
+# written as **10.x/y** or `10.x/y`.
+TRAILING = ".,;:!?'\"*`"
+
+
+def _trim_token(token: str) -> str:
+    """Cut a token at a closing parenthesis it never opened, then drop the sentence
+    punctuation, emphasis and code marks, and unbalanced closers that end it.
+
+    "https://en.wikipedia.org/wiki/Foo_(bar)" keeps its own parentheses, while
+    "(https://a.example/x)-(https://b.example/y)" ends the first URL at the ")"
+    that closes the sentence's parenthesis (TraitMech 2033, DUFMech 377).
+    """
+    depth = 0
+    for index, char in enumerate(token):
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if depth < 0:
+            token = token[:index]
+            break
+    while token:
+        last = token[-1]
+        if last in TRAILING or (last in CLOSING and token.count(last) > token.count(CLOSING[last])):
+            token = token[:-1]
+            continue
+        break
+    return token
+
+
+def _external_link(url: str, text: str) -> Markup:
+    return Markup('<a href="{}" target="_blank" rel="noopener">{}</a>').format(url, text)
+
+
+@pass_context
+def autolink(context: Any, value: object) -> Markup:
+    """Escape record prose and link the references and record CURIEs in it.
+
+    URLs, DOIs, arXiv IDs and PMIDs open their resolvers; an AIMech: or AIO: CURIE
+    naming another record of this site opens its page. Only the token becomes the
+    anchor and its text is kept verbatim, so prose without a token renders exactly
+    as plain escaping would. Applied to record content only: schema and
+    documentation prose carries format examples that must stay text.
+    """
+    if value is None:
+        return Markup("")
+    text = str(value)
+    pages = context.get("page_by_id") or {}
+    own = _own_id(context)
+    root = context.get("root") or ""
+    out: list[str] = []
+    position = scan = 0
+    while match := AUTOLINK_TOKEN.search(text, scan):
+        kind = next(name for name in TOKEN_KINDS if match.group(name) is not None)
+        token = match.group(0)
+        if kind in ("url", "doi"):
+            token = _trim_token(token)
+        anchor = None
+        if kind == "curie":
+            page = pages.get(token) if token != own else None
+            url = curie_url(token) if token != own and token.startswith("AIO:") else None
+            if page:
+                anchor = Markup('<a href="{}">{}</a>').format(root + page, token)
+            elif url:
+                anchor = _external_link(url, token)
+        else:
+            if kind == "url":
+                url = reference_url(token)
+            elif kind == "doi":
+                url = reference_url("doi:" + token[token.index("10."):])
+            elif kind == "arxiv":
+                url = f"https://arxiv.org/abs/{match.group('arxiv_id')}"
+            else:
+                url = f"https://pubmed.ncbi.nlm.nih.gov/{match.group('pmid_number')}/"
+            if url:
+                anchor = _external_link(url, token)
+        if anchor is None:
+            scan = match.end()
+            continue
+        out.append(escape(text[position:match.start()]))
+        out.append(anchor)
+        # Resume after the token, not the match: what trimming cut off may hold the
+        # next reference, as in "(https://a.example/x)-(https://b.example/y)".
+        position = scan = match.start() + len(token)
+    out.append(escape(text[position:]))
+    return Markup("").join(out)
+
+
+def reference_link(value: object) -> Markup:
+    """A persistent identifier, linked when it is a reference this site can resolve."""
+    url = reference_url(value)
+    if url:
+        return _external_link(url, str(value).strip())
+    return escape("" if value is None else str(value))
+
+
+def link_label(url: object) -> str:
+    """A short label for a GitHub issue or pull request URL; any other URL as written."""
+    match = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/(issues|pull)/([0-9]+)/?", str(url))
+    if not match:
+        return str(url)
+    kind = "issue" if match.group(2) == "issues" else "pull request"
+    repo = "" if match.group(1) == "CultureBotAI/AIMech" else match.group(1) + " "
+    return f"{repo}{kind} #{match.group(3)}"
+
+
+def inline_code(value: object) -> Markup:
+    """Escape a quoted repository sentence, rendering its `backtick` spans as code."""
+    parts = str(value or "").split("`")
+    return Markup("").join(
+        Markup("<code>{}</code>").format(part) if index % 2 else escape(part)
+        for index, part in enumerate(parts)
+    )
 
 
 def truncate_preview(text: str, max_chars: int = 140) -> str:
@@ -149,6 +369,93 @@ def load_all_records() -> tuple[list[tuple[Path, dict[str, Any]]], list[tuple[Pa
     return aio_records, curated_records
 
 
+def schema_reference(key: str, schema_path: Path) -> dict[str, Any]:
+    """Readable documentation of one record schema, read from the schema itself.
+
+    Every class with its induced slots (imports and slot_usage applied) and every
+    enum with its permissible values, in the schema's own declaration order and
+    with no clock, so an unchanged schema renders byte-identically under
+    ``--check``. docs/ is not deployed, so this is the site's schema reference.
+    """
+    from linkml_runtime.utils.schemaview import SchemaView
+
+    view = SchemaView(str(schema_path))
+    view.imports_closure()
+    module_file = {}
+    for name, schema in view.schema_map.items():
+        source = schema_path.parent / f"{name}.yaml"
+        if source.exists():
+            module_file[schema.id] = source.relative_to(REPO_ROOT).as_posix()
+    classes = view.all_classes()
+    enums = view.all_enums()
+    local = list(view.all_classes(imports=False))
+    ordered = local + [name for name in classes if name not in local]
+    local_enums = list(view.all_enums(imports=False))
+    ordered_enums = local_enums + [name for name in enums if name not in local_enums]
+
+    def range_kind(name: str | None) -> str:
+        if name in classes:
+            return "class"
+        if name in enums:
+            return "enum"
+        return "type"
+
+    def slot_row(slot: Any) -> dict[str, Any]:
+        names = [alt.range for alt in (slot.any_of or slot.exactly_one_of or []) if alt.range]
+        ranges = names or [slot.range or view.schema.default_range or "string"]
+        return {
+            "name": slot.name,
+            "ranges": [{"name": name, "kind": range_kind(name)} for name in ranges],
+            "required": bool(slot.required or slot.identifier),
+            "multivalued": bool(slot.multivalued),
+            "identifier": bool(slot.identifier),
+            "pattern": slot.pattern or "",
+            "description": slot.description or "",
+        }
+
+    def source_of(element: Any) -> str:
+        return module_file.get(element.from_schema, "")
+
+    return {
+        "key": key,
+        "title": view.schema.title or view.schema.name,
+        "description": view.schema.description or "",
+        "license": view.schema.license or "",
+        "source": schema_path.relative_to(REPO_ROOT).as_posix(),
+        "modules": sorted(set(module_file.values())),
+        "classes": [{
+            "name": name,
+            "description": classes[name].description or "",
+            "is_a": classes[name].is_a or "",
+            "tree_root": bool(classes[name].tree_root),
+            "source": source_of(classes[name]),
+            "slots": [slot_row(slot) for slot in view.class_induced_slots(name)],
+        } for name in ordered],
+        "enums": [{
+            "name": name,
+            "description": enums[name].description or "",
+            "source": source_of(enums[name]),
+            "permissible": [{"text": text, "description": value.description or ""}
+                            for text, value in (enums[name].permissible_values or {}).items()],
+        } for name in ordered_enums],
+    }
+
+
+def status_meanings(schemas: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
+    """Each review status with its definition as the governing schema states it."""
+    meanings = {}
+    for (key, _path, enum_name), schema in zip(SCHEMAS, schemas):
+        enum = next(e for e in schema["enums"] if e["name"] == enum_name)
+        for value in enum["permissible"]:
+            meanings[value["text"]] = {
+                "description": value["description"],
+                "anchor": f"{key}-enum-{enum_name}",
+                "schema_title": schema["title"],
+                "readme": README_STATUS_NOTES.get(value["text"], ""),
+            }
+    return meanings
+
+
 def render(out_dir: Path) -> None:
     env = Environment(
         loader=FileSystemLoader(str(TEMPLATES_DIR)),
@@ -160,10 +467,33 @@ def render(out_dir: Path) -> None:
     facets = Facets(PROFILE)
     env.globals.update(facets=facets, content_profile=PROFILE,
                        content_state_labels={key: label for key, _, label in STATES.values()})
+    env.filters["autolink"] = autolink
+    env.filters["reference_link"] = reference_link
+    env.filters["reference_url"] = reference_url
+    env.filters["inline_code"] = inline_code
+    env.filters["link_label"] = link_label
 
     aio_raw, curated_raw = load_all_records()
 
     aio_by_id = {doc["id"]: (p, doc) for p, doc in aio_raw}
+
+    # Every record's page, so a CURIE naming one of them in record prose opens it
+    # (autolink).
+    page_by_id = {doc["id"]: f"curated/{p.stem}.html" for p, doc in curated_raw}
+    page_by_id.update({doc["id"]: f"aio/{p.stem}.html" for p, doc in aio_raw})
+    env.globals["page_by_id"] = page_by_id
+    env.globals["github_blob"] = GITHUB_BLOB
+    env.globals["readme_generated_aio"] = README_GENERATED_AIO
+    env.globals["claude_curated_edits"] = CLAUDE_CURATED_EDITS
+    env.globals["claude_aio_corrections"] = CLAUDE_AIO_CORRECTIONS
+    schemas = [schema_reference(key, path) for key, path, _enum in SCHEMAS]
+    env.globals["status_meanings"] = status_meanings(schemas)
+    predicate_meanings = {
+        value["text"]: value["description"]
+        for enum in schemas[1]["enums"] if enum["name"] == "RelationshipPredicate"
+        for value in enum["permissible"]
+    }
+
 
     # Map AIO ID -> list of curated concepts that map to it
     aio_to_curated = defaultdict(list)
@@ -214,6 +544,12 @@ def render(out_dir: Path) -> None:
             cl_copy["evidence"] = enriched_ev
             enriched_claims.append(cl_copy)
 
+        # The definition's own citations, with source titles like claim evidence
+        definition_evidence = [
+            dict(ev, source_title=sources_map.get(ev.get("source_id"), ev.get("source_id")))
+            for ev in doc.get("definition_evidence") or []
+        ]
+
         # Enriched AIO mappings with local page links if target exists
         enriched_mappings = []
         for m in doc.get("aio_mappings") or []:
@@ -235,8 +571,9 @@ def render(out_dir: Path) -> None:
                 ex_copy = dict(ex)
                 target = ex.get("target", "")
                 if target in aio_by_id:
-                    target_path, _ = aio_by_id[target]
+                    target_path, target_doc = aio_by_id[target]
                     ex_copy["aio_page"] = f"aio/{target_path.stem}.html"
+                    ex_copy["target_name"] = target_doc.get("name", target)
                 ex_targets.append(ex_copy)
             enriched_no_match["examined_targets"] = ex_targets
 
@@ -268,6 +605,7 @@ def render(out_dir: Path) -> None:
             "branches_str": "",
             "definition": definition,
             "definition_preview": truncate_preview(definition),
+            "definition_evidence": definition_evidence,
             "identity_notes": identity_notes,
             "aliases": aliases,
             "claims": enriched_claims,
@@ -306,8 +644,9 @@ def render(out_dir: Path) -> None:
                 p_path, p_doc = aio_by_id[parent_id]
                 p_info["page"] = f"aio/{p_path.stem}.html"
                 p_info["name"] = p_doc.get("name", parent_id)
-            elif parent_id.startswith("AIO:"):
-                p_info["url"] = f"https://w3id.org/aio/{parent_id.split(':', 1)[1]}"
+            else:
+                # owl:Thing and any AIO class outside the snapshot open their resolver
+                p_info["url"] = curie_url(parent_id)
             parent_links.append(p_info)
 
         # Relationship links
@@ -315,11 +654,19 @@ def render(out_dir: Path) -> None:
         for rel in relationships:
             r_target = rel.get("target", "")
             r_pred = rel.get("predicate", "")
-            r_info = {"predicate": r_pred, "target": r_target}
+            r_info = {
+                "predicate": r_pred,
+                "predicate_label": PREDICATE_LABELS.get(r_pred, ""),
+                "predicate_url": curie_url(r_pred),
+                "predicate_meaning": predicate_meanings.get(r_pred, ""),
+                "target": r_target,
+            }
             if r_target in aio_by_id:
                 r_path, r_doc = aio_by_id[r_target]
                 r_info["page"] = f"aio/{r_path.stem}.html"
                 r_info["name"] = r_doc.get("name", r_target)
+            else:
+                r_info["url"] = curie_url(r_target)
             rel_links.append(r_info)
 
         # Curated concepts that map to this AIO class

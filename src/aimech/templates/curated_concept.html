@@ -34,13 +34,36 @@
   {% endif %}
 
   <div class="detail-desc">
-    {{ c.definition }}
+    {{ c.definition | autolink }}
   </div>
+
+  {% if c.definition_evidence %}
+  <div class="definition-evidence">
+    <div class="callout-title">Definition Evidence</div>
+    <ul class="evidence-list">
+      {% for ev in c.definition_evidence %}
+      <li class="evidence-item">
+        <div class="evidence-meta">
+          {% if ev.relation == 'supports' %}
+            <span class="badge badge-mechanism" style="font-size: 0.7rem;">supports</span>
+          {% elif ev.relation == 'contradicts' %}
+            <span class="badge badge-limitation" style="font-size: 0.7rem;">contradicts</span>
+          {% else %}
+            <span class="badge badge-scope" style="font-size: 0.7rem;">context</span>
+          {% endif %}
+          <span><strong>Source:</strong> <a href="#source-{{ ev.source_id }}">{{ ev.source_title | default(ev.source_id) }}</a></span>
+          <span>· <strong>Locator:</strong> {{ ev.locator | autolink }}</span>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
 
   {% if c.identity_notes %}
     <div class="identity-box">
       <strong>Identity Notes & Concept Scope</strong>
-      {{ c.identity_notes }}
+      {{ c.identity_notes | autolink }}
     </div>
   {% endif %}
 </div>
@@ -69,18 +92,18 @@
   </div>
 
   <div class="claim-statement">
-    {{ claim.statement }}
+    {{ claim.statement | autolink }}
   </div>
 
   {% if claim.evaluation %}
   <div style="background: var(--card-muted); border-radius: 6px; padding: 0.75rem 1rem; margin: 0.75rem 0; font-size: 0.85rem;">
     <div style="font-weight: 600; margin-bottom: 0.25rem;">Evaluation Context:</div>
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.5rem;">
-      <div><strong>Task:</strong> {{ claim.evaluation.task }}</div>
-      <div><strong>Dataset:</strong> {{ claim.evaluation.dataset_and_split }}</div>
-      <div><strong>Model:</strong> {{ claim.evaluation.model_and_version }}</div>
-      <div><strong>Metric:</strong> {{ claim.evaluation.metric_and_units }}</div>
-      <div><strong>Result:</strong> {{ claim.evaluation.result }} (Baseline: {{ claim.evaluation.baseline }})</div>
+      <div><strong>Task:</strong> {{ claim.evaluation.task | autolink }}</div>
+      <div><strong>Dataset:</strong> {{ claim.evaluation.dataset_and_split | autolink }}</div>
+      <div><strong>Model:</strong> {{ claim.evaluation.model_and_version | autolink }}</div>
+      <div><strong>Metric:</strong> {{ claim.evaluation.metric_and_units | autolink }}</div>
+      <div><strong>Result:</strong> {{ claim.evaluation.result | autolink }} (Baseline: {{ claim.evaluation.baseline | autolink }})</div>
     </div>
   </div>
   {% endif %}
@@ -98,7 +121,7 @@
           <span class="badge badge-scope" style="font-size: 0.7rem;">context</span>
         {% endif %}
         <span><strong>Source:</strong> <a href="#source-{{ ev.source_id }}">{{ ev.source_title | default(ev.source_id) }}</a></span>
-        <span>· <strong>Locator:</strong> {{ ev.locator }}</span>
+        <span>· <strong>Locator:</strong> {{ ev.locator | autolink }}</span>
       </div>
     </li>
     {% endfor %}
@@ -115,7 +138,7 @@
   </h3>
   <ul>
     {% for lim in c.limitations %}
-      <li>{{ lim }}</li>
+      <li>{{ lim | autolink }}</li>
     {% endfor %}
   </ul>
 </div>
@@ -153,7 +176,7 @@
             <span class="badge badge-aio">{{ m.relation }}</span>
           </td>
           <td style="font-size: 0.88rem; line-height: 1.45;">
-            {{ m.rationale }}
+            {{ m.rationale | autolink }}
           </td>
         </tr>
         {% endfor %}
@@ -165,10 +188,10 @@
 <div class="callout" style="background: var(--card);">
   <div class="callout-title">Explicit AIO Snapshot Assessment: No Match</div>
   <p style="margin: 0.25rem 0 0.75rem; font-size: 0.95rem; line-height: 1.5;">
-    <strong>Rationale:</strong> {{ c.aio_no_match.rationale }}
+    <strong>Rationale:</strong> {{ c.aio_no_match.rationale | autolink }}
   </p>
   <div style="font-size: 0.85rem; color: var(--meta); margin-bottom: 0.75rem;">
-    <strong>Search Scope:</strong> {{ c.aio_no_match.search_scope }}
+    <strong>Search Scope:</strong> {{ c.aio_no_match.search_scope | autolink }}
   </div>
 
   {% if c.aio_no_match.examined_targets %}
@@ -186,12 +209,13 @@
           <td>
             {% if ex.aio_page %}
               <a href="{{ root }}{{ ex.aio_page }}"><code>{{ ex.target }}</code></a>
+              <div style="font-size: 0.85rem; color: var(--meta);">{{ ex.target_name }}</div>
             {% else %}
               <a href="https://w3id.org/aio/{{ ex.target.split(':', 1)[1] }}" target="_blank" rel="noopener"><code>{{ ex.target }}</code></a>
             {% endif %}
           </td>
           <td style="font-size: 0.88rem; line-height: 1.45;">
-            {{ ex.rejection_reason }}
+            {{ ex.rejection_reason | autolink }}
           </td>
         </tr>
         {% endfor %}
@@ -242,7 +266,7 @@
         </td>
         <td style="font-size: 0.8rem; font-family: var(--mono);">
           {% if src.persistent_id %}
-            <div><strong>ID:</strong> {{ src.persistent_id }}</div>
+            <div><strong>ID:</strong> {{ src.persistent_id | reference_link }}</div>
           {% endif %}
           {% if src.sha256 %}
             <div style="color: var(--meta); word-break: break-all;" title="SHA-256 Checksum">
