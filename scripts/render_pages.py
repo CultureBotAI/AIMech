@@ -49,6 +49,10 @@ SITE_URL = "https://culturebotai.github.io/AIMech/pages/"
 # would resolve against that missing path. .github/workflows/pages.yaml copies
 # pages/404.html to the artifact root; its links are site-root-absolute.
 NOT_FOUND_ROOT = "/AIMech/pages/"
+# Written into the Pages artifact at deploy time by scripts/export_records.py
+# (see .github/workflows/pages.yaml), never committed; the landing page links them.
+DOWNLOAD_FILES = ("downloads/aimech-records.jsonl.gz", "downloads/manifest.json")
+
 # The two record schemas, documented on schema.html. Anchors there are
 # "<key>-class-<Name>" and "<key>-enum-<Name>".
 SCHEMAS = (
@@ -1118,6 +1122,7 @@ def render(out_dir: Path) -> None:
         branches_meta=branches_meta,
         featured=featured,
         notice=curation_notice(curated_items, reviews_by_id),
+        downloads=DOWNLOAD_FILES,
     )
     (out_dir / "index.html").write_text(index_html, encoding="utf-8")
 
@@ -1156,8 +1161,9 @@ def render(out_dir: Path) -> None:
         json.dumps(tree_edges, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8",
     )
 
-    # Render 404.html
-    page_404_html = env.get_template("404.html").render(root="")
+    # Render 404.html. The Pages workflow also serves it from the artifact root for
+    # every missing address, so its links are site-root-absolute (NOT_FOUND_ROOT).
+    page_404_html = env.get_template("404.html").render(root=NOT_FOUND_ROOT)
     (out_dir / "404.html").write_text(page_404_html, encoding="utf-8")
 
     # Render map.html and copy corpus_map.json if corpus_map.json exists

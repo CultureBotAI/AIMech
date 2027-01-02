@@ -43,6 +43,7 @@ def load_script(name):
 
 
 render_pages = load_script("render_pages")
+export_records = load_script("export_records")
 
 
 class Links(HTMLParser):
@@ -407,6 +408,105 @@ def test_every_page_type_states_the_licences_exactly(relative):
     assert " ".join(re.sub(r"<[^>]+>", "", footer).split()) == LICENCE_TEXT
     assert Links(footer).anchors == [(f"{REPO}/blob/main/LICENSE", "BSD-3-Clause"),
                                      (f"{REPO}/blob/main/LICENSE-DATA", "CC BY 4.0")]
+
+
+# --------------------------------------------------------------- downloads --
+
+def test_export_is_complete_sorted_and_deterministic(tmp_path):
+    first = export_records.export(tmp_path / "a", commit="abc")
+    second = export_records.export(tmp_path / "b", commit="abc")
+    data = (tmp_path / "a" / export_records.RECORDS_FILE).read_bytes()
+    assert data == (tmp_path / "b" / export_records.RECORDS_FILE).read_bytes()
+    assert data[4:8] == b"\0\0\0\0"  # gzip MTIME: no clock in the bytes
+    assert first == second
+    lines = gzip.decompress(data).decode("utf-8").splitlines()
+    expected = {record(p)["id"]: record(p) for p in [*CURATED.glob("*.yaml"), *AIO.glob("*.yaml")]}
+    assert [json.loads(line)["id"] for line in lines] == sorted(expected)
+    assert all(json.loads(line) == expected[json.loads(line)["id"]] for line in lines)
+    assert first["records"] == len(expected)
+    assert first["counts"] == {"curated": len(list(CURATED.glob("*.yaml"))), "aio": len(list(AIO.glob("*.yaml")))}
+    assert first["sha256"] == hashlib.sha256(data).hexdigest()
+    manifest = json.loads((tmp_path / "a" / export_records.MANIFEST_FILE).read_text(encoding="utf-8"))
+    assert manifest == first and manifest["commit"] == "abc"
+
+
+def test_export_sorts_by_id_not_by_file_order(tmp_path):
+    """File order equals id order in the real corpus, so it cannot show the sort."""
+    for folder, name, record_id in (("data/curated", "a", "AIMech:Zeta"), ("data/curated", "b", "AIMech:Alpha"),
+                                    ("data/aio", "c", "AIO:Beta"), ("data/aio", "d", "AIMech:Middle")):
+        write_yaml(tmp_path / folder / f"{name}.yaml", {"id": record_id, "name": name})
+    manifest = export_records.export(tmp_path / "out", root=tmp_path)
+    lines = gzip.decompress((tmp_path / "out" / export_records.RECORDS_FILE).read_bytes()).decode("utf-8")
+    assert [json.loads(line)["id"] for line in lines.splitlines()] == [
+        "AIMech:Alpha", "AIMech:Middle", "AIMech:Zeta", "AIO:Beta"]
+    assert manifest["counts"] == {"curated": 2, "aio": 2}
+
+
+def test_export_refuses_duplicate_ids(tmp_path):
+    write_yaml(tmp_path / "data/curated/a.yaml", {"id": "AIMech:Same"})
+    write_yaml(tmp_path / "data/aio/b.yaml", {"id": "AIMech:Same"})
+    with pytest.raises(ValueError, match="duplicate"):
+        export_records.export(tmp_path / "out", root=tmp_path)
+
+
+def pages_workflow():
+    return yaml.safe_load((ROOT / ".github/workflows/pages.yaml").read_text(encoding="utf-8"))
+
+
+def test_the_pages_workflow_builds_the_export_into_the_artifact():
+    workflow = pages_workflow()
+    assert workflow["permissions"] == {"contents": "read", "pages": "write", "id-token": "write"}
+    steps = workflow["jobs"]["deploy"]["steps"]
+    names = [step.get("name") for step in steps]
+    export = steps[names.index("Export complete records")]["run"]
+    assert 'scripts/export_records.py --out "$RUNNER_TEMP/site/pages/downloads"' in export
+    assert names.index("Stage site") < names.index("Export complete records") < names.index(
+        "Check staged Pages size") < names.index("Upload Pages artifact")
+    assert render_pages.DOWNLOAD_FILES == (f"downloads/{export_records.RECORDS_FILE}",
+                                          f"downloads/{export_records.MANIFEST_FILE}")
+
+
+def test_the_landing_page_links_the_export_and_says_when_it_is_built():
+    card = between(page("index.html"), '<div class="card download-card">', '<a class="card" href="schema.html#curated">')
+    assert [href for href, _ in Links(card).anchors] == list(render_pages.DOWNLOAD_FILES)
+    assert "each time the site is deployed" in card
+
+
+REFERENCE = re.compile(r'(?:href|src|action)="([^"]*)"')
+
+
+def test_committed_pages_have_no_dangling_relative_reference():
+    """Every relative reference resolves to a committed file, or is a deploy-time export."""
+    files = {p.relative_to(PAGES).as_posix() for p in PAGES.rglob("*") if p.is_file()}
+    dangling = set()
+    for path in PAGES.rglob("*.html"):
+        if path.name == "404.html" and path.parent == PAGES:
+            continue  # site-root-absolute; checked below
+        base = path.parent.relative_to(PAGES).as_posix()
+        # Script bodies build markup from data at run time; they are not references.
+        html = re.sub(r"<script\b[^>]*>.*?</script>", "", path.read_text(encoding="utf-8"), flags=re.S)
+        for reference in REFERENCE.findall(html):
+            parts = urlsplit(reference.replace("&amp;", "&"))
+            if parts.scheme or parts.netloc or not parts.path:
+                continue
+            resolved = posixpath.normpath(posixpath.join(base, parts.path))
+            if resolved not in files and resolved not in render_pages.DOWNLOAD_FILES:
+                dangling.add((path.relative_to(PAGES).as_posix(), reference))
+    assert sorted(dangling)[:10] == []
+
+
+# --------------------------------------------------------- not-found page --
+
+def test_not_found_page_uses_only_site_root_absolute_links():
+    html = page("404.html")
+    references = Links(html).references
+    assert references
+    relative = [r for r in references
+                if not r.startswith(("/AIMech/", "https://", "#", "data:"))]
+    assert relative == []
+    assert 'action="/AIMech/pages/browse.html"' in html
+    stage = next(s for s in pages_workflow()["jobs"]["deploy"]["steps"] if s.get("name") == "Stage site")
+    assert 'cp pages/404.html "$RUNNER_TEMP/site/404.html"' in stage["run"]
 
 
 # ---------------------------------------------------------- feedback route --
