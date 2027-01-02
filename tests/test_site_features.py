@@ -235,6 +235,55 @@ def test_record_pages_link_persistent_ids_and_definition_evidence():
         assert str(escape(citation["locator"])) in evidence
 
 
+def test_definition_sources_are_attributed():
+    evidence = between(page("curated/Adam.html"), '<div class="definition-evidence">', "</ul>")
+    assert "Definition sources listed by the record" in evidence
+    assert "Listed as supporting evidence" in evidence
+    assert ">supports<" not in evidence
+    imported = page("aio/ActivityBias.html")
+    assert "Definition sources supplied by AIO" in imported
+    for url in record(AIO / "ActivityBias.yaml")["definition_sources"]:
+        assert url in Links(imported).references
+
+
+def test_bibtex_is_a_bibliographic_entry_even_when_the_record_calls_it_a_paper():
+    for path in CURATED.glob("*.yaml"):
+        if "https://arxiv.org/bibtex/" not in path.read_text(encoding="utf-8"):
+            continue
+        doc = record(path)
+        html = page(f"curated/{path.stem}.html")
+        for source in doc["evidence_sources"]:
+            url = source.get("url") or ""
+            if not url.startswith("https://arxiv.org/bibtex/"):
+                continue
+            target = f"source-{source['source_id']}"
+            row = between(html, f'<tr id="{target}">', "</tr>")
+            assert url in Links(row).references
+            assert "Bibliographic entry" in row and "primary paper" not in row
+            assert "abstract_only" not in row and "Crossref" not in row
+            if any(ev["source_id"] == source["source_id"] for ev in doc["definition_evidence"]):
+                evidence = between(html, '<div class="definition-evidence">', "</ul>")
+                assert f"#{target}" in Links(evidence).references
+            for item in html.split('<li class="evidence-item">')[1:]:
+                citation = item.split("</li>", 1)[0]
+                if f'href="#{target}"' in citation:
+                    assert "Bibliographic entry" in citation
+                    assert "supports" not in citation and "Crossref" not in citation
+
+
+def test_bibtex_identifier_does_not_relabel_the_paper_or_abstract():
+    html = page("curated/DistilBERTKnowledgeDistillationDuringPretraining.html")
+    paper = between(html, '<tr id="source-r803-primary-pdf">', "</tr>")
+    assert "https://arxiv.org/bibtex/1910.01108" in Links(paper).references
+    assert "primary paper" in paper and "full_text" in paper
+    abstract = between(html, '<tr id="source-r803-arxiv-abs">', "</tr>")
+    assert "abstract_only" in abstract
+    evidence = between(html, '<div class="definition-evidence">', "</ul>")
+    assert evidence.count("Listed as supporting evidence") == 2
+    assert 'href="#source-r803-metadata-cr"' in evidence
+    assert "Bibliographic entry" in evidence
+
+
 def test_record_prose_links_references_and_sibling_records():
     html = page("curated/ATTEMPTAttentionalMixturesOfSoftPrompts.html")
     notes = between(html, '<div class="identity-box">', "</div>")

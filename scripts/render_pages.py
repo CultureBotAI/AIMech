@@ -719,8 +719,13 @@ def render(out_dir: Path) -> None:
         sources = doc.get("evidence_sources") or []
         limitations = doc.get("limitations") or []
 
-        # Sources map
+        # Classify the link itself. A paper can also have a BibTeX persistent_id.
+        bibtex_titles = {
+            s["source_id"]: s["title"].removesuffix(" (Crossref metadata)") + " (arXiv BibTeX)"
+            for s in sources if (s.get("url") or "").startswith("https://arxiv.org/bibtex/")
+        }
         sources_map = {s.get("source_id"): s.get("title") for s in sources if s.get("source_id")}
+        sources_map.update(bibtex_titles)
 
         # Enriched claims with source titles
         enriched_claims = []
@@ -801,6 +806,7 @@ def render(out_dir: Path) -> None:
             "claims": enriched_claims,
             "claims_count": len(claims),
             "evidence_sources": sources,
+            "bibtex_titles": bibtex_titles,
             "sources_count": len(sources),
             "limitations": limitations,
             "aio_mappings": enriched_mappings,
