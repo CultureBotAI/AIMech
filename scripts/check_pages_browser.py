@@ -70,6 +70,15 @@ def check_phone_layout(page):
             page.set_viewport_size({"width": width, "height": 800})
             actual = page.evaluate("document.documentElement.scrollWidth")
             assert actual == width, (path, width, actual)
+            # File paths and the concept ID should not split a word to fit the page.
+            selector = ".card-body code" if path == "index.html" else ".detail-id, .callout a code"
+            labels = page.locator(selector)
+            assert labels.count() > 0
+            assert labels.evaluate_all("""els => els.every(el => {
+                const text = document.createRange();
+                text.selectNodeContents(el);
+                return text.getClientRects().length === 1;
+            })""")
 
 
 def check_map_width(page):
